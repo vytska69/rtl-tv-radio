@@ -102,9 +102,8 @@ struct StatusBar: View {
         HStack(spacing: 12) {
             Text(formatFreq(r.freq)).font(.headline.monospacedDigit())
             Text(r.mode.label).foregroundStyle(.secondary)
-            Text(r.mode == .wfm ? r.rds.ps : "").bold()
-                .accessibilityHidden(r.mode != .wfm || r.rds.ps.isEmpty)
-            SignalMeterView(status: r.status)
+            LivePS(live: r.live, wfm: r.mode == .wfm)
+            LiveSignalMeter(live: r.live)
             Spacer()
             Label(tr("Record"), systemImage: "record.circle").foregroundStyle(.red)
                 .opacity(r.recordingURL != nil ? 1 : 0)
@@ -191,9 +190,11 @@ struct ListenView: View {
                     Label(tr("Below 500 kHz the RTL-SDR Blog V4 is almost deaf (its HF input starts at 500 kHz). Long wave needs another receiver."), systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
-                if r.mode == .wfm { RDSPanel() }
-                LiveSpectrum()
+                if r.mode == .wfm { RDSPanel(live: r.live) }
+                LiveSpectrum(live: r.live)
                     .frame(height: 170)
+                    .onAppear { r.live.spectrumVisible = true }
+                    .onDisappear { r.live.spectrumVisible = false }
                 Text(tr("Range of this receiver: 0.5–1766 MHz (below 0.5 MHz reduced sensitivity)."))
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -257,7 +258,7 @@ struct DSPPanel: View {
                     .help(tr("Finds the gain with the best signal-to-noise for this station (less intermodulation)."))
                 if r.mode == .wfm {
                     Toggle(tr("Adaptive FM (bandwidth, stereo blend, high-cut)"), isOn: $r.adaptiveFM)
-                    Text("\(tr("Bandwidth")): \(formatBW(r.fmBandwidthNow))").foregroundStyle(.secondary).monospacedDigit()
+                    LiveBandwidth(live: r.live)
                         .opacity(r.adaptiveFM && r.bandwidth >= 190_000 ? 1 : 0)
                         .accessibilityHidden(!(r.adaptiveFM && r.bandwidth >= 190_000))
                 } else {
@@ -278,11 +279,11 @@ struct DSPPanel: View {
 }
 
 struct RDSPanel: View {
-    @EnvironmentObject var r: RadioEngine
+    @ObservedObject var live: LiveModel
     var body: some View {
-        let d = r.rds
+        let d = live.rds
         let name = d.ps.isEmpty ? d.psPartial : d.ps
-        let placeholder = r.status.snr > 20 ? tr("Searching RDS…") : tr("No RDS")
+        let placeholder = live.status.snr > 20 ? tr("Searching RDS…") : tr("No RDS")
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(name.isEmpty ? placeholder : name)
@@ -313,10 +314,11 @@ struct RDSPanel: View {
 
 struct LiveSpectrum: View {
     @EnvironmentObject var r: RadioEngine
+    @ObservedObject var live: LiveModel
     var body: some View {
         GeometryReader { geo in
             Canvas { ctx, size in
-                let sp = r.spectrum
+                let sp = live.spectrum
                 guard sp.count > 1 else { return }
                 let lo: Float = -110, hi: Float = -20
                 var path = Path()
@@ -354,7 +356,7 @@ struct LiveSpectrum: View {
     }
 
     var spectrumSummary: String {
-        let sp = r.spectrum
+        let sp = live.spectrum
         guard sp.count > 8 else { return "" }
         let sorted = sp.sorted()
         let noise = sorted[sorted.count / 4]
@@ -692,7 +694,7 @@ struct SettingsView: View {
                     if p.runModal() == .OK, let u = p.url { recPath = u.path }
                 }
             }
-            SignalMeterView(status: r.status)
+            LiveSignalMeter(live: r.live)
         }
         .padding()
         .frame(width: 560)
@@ -766,5 +768,29 @@ struct AllBandView: View {
         r.tune(s.freq, mode: s.mode)
         if s.mode == .wfm { r.setStep(100_000) } else if s.freq < 1_800_000 { r.setStep(9_000) } else if s.freq < 30_000_000 { r.setStep(5_000) }
         section = .listen
+    }
+}
+
+
+// Small views observing only the fast-changing LiveModel
+
+struct LiveSignalMeter: View {
+    @ObservedObject var live: LiveModel
+    var body: some View { SignalMeterView(status: live.status) }
+}
+
+struct LivePS: View {
+    @ObservedObject var live: LiveModel
+    let wfm: Bool
+    var body: some View {
+        Text(wfm ? live.rds.ps : "").bold()
+            .accessibilityHidden(!wfm || live.rds.ps.isEmpty)
+    }
+}
+
+struct LiveBandwidth: View {
+    @ObservedObject var live: LiveModel
+    var body: some View {
+        Text("\(tr("Bandwidth")): \(formatBW(live.fmBandwidthNow))").foregroundStyle(.secondary).monospacedDigit()
     }
 }

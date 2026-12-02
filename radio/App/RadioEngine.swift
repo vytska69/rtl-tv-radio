@@ -32,10 +32,13 @@ final class RadioEngine: ObservableObject {
     @Published var noiseBlanker: Bool = UserDefaults.standard.bool(forKey: "nbOn") { didSet { UserDefaults.standard.set(noiseBlanker, forKey: "nbOn"); applyDSP() } }
     @Published var syncAM: Bool = UserDefaults.standard.object(forKey: "samOn") as? Bool ?? true { didSet { UserDefaults.standard.set(syncAM, forKey: "samOn"); applyDSP() } }
     @Published var adaptiveFM: Bool = UserDefaults.standard.object(forKey: "adaptiveFM") as? Bool ?? true { didSet { UserDefaults.standard.set(adaptiveFM, forKey: "adaptiveFM"); applyDSP() } }
-    @Published var fmBandwidthNow = 200_000
-    @Published var status = RadioStatus()
-    @Published var rds = RDSInfo()
-    @Published var spectrum: [Float] = []
+    /// Fast-changing values live in a separate model so only the small views that show them redraw
+    /// (redrawing the whole window several times a second made the VoiceOver cursor jump).
+    let live = LiveModel()
+    var fmBandwidthNow: Int { get { live.fmBandwidthNow } set { live.fmBandwidthNow = newValue } }
+    var status: RadioStatus { get { live.status } set { live.status = newValue } }
+    var rds: RDSInfo { get { live.rds } set { live.rds = newValue } }
+    var spectrum: [Float] { get { live.spectrum } set { live.spectrum = newValue } }
     @Published var recordingURL: URL? { didSet { updateSleepPrevention() } }
     @Published var busy = false          // seek / scan running
     @Published var busyText = ""
@@ -293,7 +296,7 @@ final class RadioEngine: ObservableObject {
             info.rt = cString(r.rt)
             info.tp = r.tp != 0
             info.ta = r.ta != 0
-            info.groups = r.groups
+            info.groups = r.groups > 0 ? 1 : 0
             if r.has_ct != 0 {
                 var comps = DateComponents()
                 comps.year = Int(r.ct_year); comps.month = Int(r.ct_month); comps.day = Int(r.ct_day)
@@ -311,7 +314,7 @@ final class RadioEngine: ObservableObject {
                 if rounded != self.status { self.status = rounded }
                 if self.fmBandwidthNow != fmbw { self.fmBandwidthNow = fmbw }
                 if self.mode == .wfm && info != self.rds { self.rds = info; self.rdsChanged(info) }
-                if n > 0 { self.spectrum = sp }
+                if n > 0 && self.live.spectrumVisible { self.spectrum = sp }
             }
         }
     }
@@ -649,21 +652,23 @@ final class RadioEngine: ObservableObject {
         }
     }
 
-    /// Seek: find the next signal in the current band.
+    /// Seek: find the next signal, wrapping around the band like a radio.
     func seek(_ dir: Int) {
         let f = Double(freq)
         var lo: Double, hi: Double
         let threshold: Float
         let spacing: Double
-        if mode == .wfm { lo = 87.5e6; hi = 108.1e6; threshold = 15; spacing = 100_000 }
-        else if f < 1_800_000 { lo = 150e3; hi = 1_710e3; threshold = 10; spacing = 9_000 }
+        if mode == .wfm && f >= 87.5e6 && f <= 108.1e6 { lo = 87.5e6; hi = 108.0e6; threshold = 15; spacing = 100_000 }
+        else if mode == .wfm { lo = f - 5e6; hi = f + 5e6; threshold = 15; spacing = 100_000 }
+        else if f < 1_800_000 { lo = 531e3; hi = 1_710e3; threshold = 10; spacing = 9_000 }
         else if f < 30e6 { lo = f - 2e6; hi = f + 2e6; threshold = 10; spacing = 5_000 }
         else { lo = f - 5e6; hi = f + 5e6; threshold = 10; spacing = Double(max(step, 12_500)) }
-        lo = max(lo, 100e3)
+        lo = max(lo, 500e3)
+        hi = min(hi, 1_766e6)
         let prevMute = muted
         muted = true
         let res = mode == .wfm ? 5_000.0 : (spacing < 10_000 ? 500 : 2_000)
-        sweep(lo, hi, res: res, label: dir > 0 ? tr("Seek up") : tr("Seek down")) { bins, first, bin in
+        sweep(lo - spacing, hi + spacing, res: res, label: dir > 0 ? tr("Seek up") : tr("Seek down")) { bins, first, bin in
             self.busy = false
             self.muted = prevMute
             guard !bins.isEmpty else { return }
@@ -671,23 +676,29 @@ final class RadioEngine: ObservableObject {
             func level(_ x: Double) -> Float {
                 let a = Int((x - spacing * 0.4 - first) / bin), b = Int((x + spacing * 0.4 - first) / bin)
                 var mx: Float = -200, fl: Float = 0
-                if a < 0 || b >= bins.count { return -200 }
+                if a < 0 || b >= bins.count || a > b { return -200 }
                 for k in a...b where bins[k] > mx { mx = bins[k]; fl = floor[k] }
                 return mx - fl
             }
-            var x = ((f / spacing).rounded()) * spacing + Double(dir) * spacing
+            // raster positions from the current frequency to the band edge, then from the other edge back
+            let start = (f / spacing).rounded() * spacing
+            let steps = Int(((hi - lo) / spacing).rounded()) + 1
+            var x = start
             var target: Double?
-            while x >= lo && x <= hi {
+            for _ in 0..<steps {
+                x += Double(dir) * spacing
+                if x > hi + 1 { x = (lo / spacing).rounded(.up) * spacing }
+                if x < lo - 1 { x = (hi / spacing).rounded(.down) * spacing }
+                if abs(x - start) < 1 { break }
                 if level(x) > threshold && !BandPlan.isSpur(x, width: 0) {
-                    // move to the local maximum on the raster
                     var best = x
-                    while level(best + Double(dir) * spacing) > level(best) { best += Double(dir) * spacing }
+                    while best + Double(dir) * spacing <= hi && best + Double(dir) * spacing >= lo
+                            && level(best + Double(dir) * spacing) > level(best) { best += Double(dir) * spacing }
                     target = best
                     break
                 }
-                x += Double(dir) * spacing
             }
-            if let t = target { self.tune(UInt32(max(100_000, min(t, 1_766_000_000)))) }
+            if let t = target { self.tune(UInt32(max(500_000, min(t, 1_766_000_000)))) }
             else { self.tune(self.freq); self.say(tr("no signal")) }
         }
     }
@@ -696,4 +707,14 @@ final class RadioEngine: ObservableObject {
 func cString<T>(_ tuple: T) -> String {
     var t = tuple
     return withUnsafeBytes(of: &t) { raw in String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self) }
+}
+
+
+/// Values that change several times a second (observed only by the small views that display them).
+final class LiveModel: ObservableObject {
+    @Published var status = RadioStatus()
+    @Published var rds = RDSInfo()
+    @Published var spectrum: [Float] = []
+    @Published var fmBandwidthNow = 200_000
+    var spectrumVisible = false
 }
