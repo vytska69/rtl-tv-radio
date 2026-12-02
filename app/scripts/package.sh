@@ -7,7 +7,7 @@ xcodebuild -project RTLTV.xcodeproj -scheme RTLTV -configuration Release -derive
 APP="build/dd/Build/Products/Release/RTL TV.app"
 [ -d "$APP" ] || { echo "build failed"; exit 1; }
 DIST=../dist
-rm -rf "$DIST" && mkdir -p "$DIST"
+mkdir -p "$DIST" && rm -rf "$DIST/RTL TV.app"
 cp -R "$APP" "$DIST/"
 python3 -I scripts/bundle_dylibs.py "$DIST/RTL TV.app"
 codesign --force --deep --sign - "$DIST/RTL TV.app"
