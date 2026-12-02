@@ -1,0 +1,40 @@
+# build output
+build/
+dist/
+*.o
+/rtltv
+app/build/
+app/RTLTV.xcodeproj/
+app/tests/smoke
+app/tests/gaintv
+app/tests/gaingrid
+app/tests/tvplay
+radio/build/
+radio/RTLRadio.xcodeproj/
+radio/tests/fmtest
+radio/tests/mpxdump
+radio/tests/gaintest
+radio/tests/dsptest
+tools/dabscan
+tools/amplay
+tools/iqcap
+tools/*.raw
+tools/*.wav
+win/build/
+win/publish/
+win/RTLTV/bin/
+win/RTLTV/obj/
+android/.gradle/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+android/build/
+# downloaded third-party binaries / sources (fetched by scripts)
+ref/
+win/deps/
+android/deps/
+# secrets
+android/keystore/
+android/keystore.properties
+*.jks
+.DS_Store

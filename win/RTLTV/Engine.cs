@@ -1,0 +1,978 @@
+using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace RTLTV;
+
+public enum DeviceState { Connecting, Ready, NoDevice, Busy, Unsupported, Lost, DriverMissing }
+public enum PlayState { Idle, Tuning, Playing, NoSignal, Scrambled }
+
+public class Settings
+{
+    public string Language { get; set; } = "system";
+    public int DeviceIndex { get; set; }
+    public bool GainAuto { get; set; } = true;
+    public double GainDb { get; set; } = 40.2;
+    public bool BiasTee { get; set; }
+    public bool Deinterlace { get; set; } = true;
+    public bool SubtitlesDefault { get; set; }
+    public string AudioLanguage { get; set; } = "";
+    public bool Announce { get; set; } = true;
+    public bool StartLast { get; set; } = true;
+    public string RecordingsPath { get; set; } = "";
+    public string LastChannel { get; set; } = "";
+    public double Volume { get; set; } = 0.8;
+    public ScanRegion Region { get; set; } = ScanRegion.Europe;
+    public bool ScanVhf { get; set; }
+    public bool ScanUhf { get; set; } = true;
+    public bool ScanKeep { get; set; }
+    public double ScanFrom { get; set; } = 474;
+    public double ScanTo { get; set; } = 858;
+    public double ScanStepMhz { get; set; } = 8;
+    public int ScanBw { get; set; } = 8;
+    public string TunerBand { get; set; } = "uhf";
+    public bool PreferUsbDk { get; set; }
+}
+
+/// Port of the macOS TVEngine. All native calls run on one worker thread.
+public sealed class Engine : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+    void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+    void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+
+    // ---- worker ----
+    readonly BlockingCollection<Action> work = new();
+    readonly Thread worker;
+    readonly Dispatcher ui;
+    IntPtr ctx, player;
+    uint tunedFreq, tunedBw;
+    volatile bool cancel;
+    int gen;
+    int Bump() => Interlocked.Increment(ref gen);
+    int unlockedPolls;
+    Native.PlayerEventCb? eventCb;
+
+    void Q(Action a) => work.Add(a);
+    void UI(Action a) => ui.BeginInvoke(a);
+
+    public Settings S { get; private set; } = new();
+    public static string DataDir
+    {
+        get
+        {
+            var d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RTL TV");
+            Directory.CreateDirectory(d);
+            return d;
+        }
+    }
+
+    // ---- observable state ----
+    DeviceState deviceState = DeviceState.Connecting;
+    public DeviceState DeviceState { get => deviceState; set => Set(ref deviceState, value); }
+    public List<string> Devices { get; private set; } = new();
+    public ObservableCollection<Channel> Channels { get; } = new();
+    string? currentId;
+    public string? CurrentId { get => currentId; set { Set(ref currentId, value); Raise(nameof(Current)); } }
+    Channel? previewChannel;
+    public Channel? PreviewChannel { get => previewChannel; set => Set(ref previewChannel, value); }
+    public Channel? Current => Channels.FirstOrDefault(c => c.Id == CurrentId) ?? (PreviewChannel?.Id == CurrentId ? PreviewChannel : null);
+    PlayState playState;
+    public PlayState PlayState { get => playState; set { Set(ref playState, value); UpdateSleepPrevention(); } }
+    SignalInfo signal = new();
+    public SignalInfo Signal { get => signal; set => Set(ref signal, value); }
+    public List<TrackInfo> Tracks { get; private set; } = new();
+    int audioIndex = -1, subtitleIndex = -1;
+    public int AudioIndex { get => audioIndex; set => Set(ref audioIndex, value); }
+    public int SubtitleIndex { get => subtitleIndex; set => Set(ref subtitleIndex, value); }
+    public string VideoInfo { get; private set; } = "";
+    bool muted;
+    public bool Muted { get => muted; set { Set(ref muted, value); ApplyVolume(); } }
+    public double Volume { get => S.Volume; set { S.Volume = Math.Clamp(value, 0, 1); Raise(nameof(Volume)); ApplyVolume(); SaveSettings(); } }
+    string? recordingPath;
+    public string? RecordingPath { get => recordingPath; set { Set(ref recordingPath, value); UpdateSleepPrevention(); } }
+    public DateTime RecordingStart { get; private set; }
+
+    public Dictionary<string, List<EpgEvent>> Epg { get; private set; } = new();
+    public event Action? EpgChanged;
+    bool epgGrabbing;
+    public bool EpgGrabbing { get => epgGrabbing; set => Set(ref epgGrabbing, value); }
+    string epgProgress = "";
+    public string EpgProgress { get => epgProgress; set => Set(ref epgProgress, value); }
+
+    bool scanning;
+    public bool Scanning { get => scanning; set => Set(ref scanning, value); }
+    double scanProgress;
+    public double ScanProgress { get => scanProgress; set => Set(ref scanProgress, value); }
+    public ObservableCollection<string> ScanLog { get; } = new();
+
+    // radio-style tuner
+    public ObservableCollection<Channel> ManualServices { get; } = new();
+    string manualMessage = "";
+    public string ManualMessage { get => manualMessage; set => Set(ref manualMessage, value); }
+    List<ScanStep> tunerPlan = new();
+    public List<ScanStep> TunerPlan { get => tunerPlan; set { tunerPlan = value; Raise(nameof(TunerPlan)); Raise(nameof(TunerStep)); } }
+    int tunerIndex;
+    public int TunerIndex { get => tunerIndex; set { Set(ref tunerIndex, value); Raise(nameof(TunerStep)); } }
+    public ScanStep? TunerStep => tunerIndex >= 0 && tunerIndex < tunerPlan.Count ? tunerPlan[tunerIndex] : null;
+    bool tunerSeeking;
+    public bool TunerSeeking { get => tunerSeeking; set => Set(ref tunerSeeking, value); }
+    public bool TunerSpeak { get; set; }
+    public bool SpeakSignal { get; set; }
+
+    string deviceReport = "";
+    public string DeviceReport { get => deviceReport; set => Set(ref deviceReport, value); }
+
+    public IntPtr VideoHwnd { get; set; }
+    IntPtr previewHwnd;
+    public IntPtr PreviewHwnd
+    {
+        get => previewHwnd;
+        set { previewHwnd = value; var h = value != IntPtr.Zero ? value : VideoHwnd; Q(() => { if (player != IntPtr.Zero) Native.player_set_window(player, h); }); }
+    }
+
+    /// Text to be announced by the screen reader (MainWindow raises UIA notifications).
+    public event Action<string>? Announce;
+    System.Speech.Synthesis.SpeechSynthesizer? synth;
+
+    readonly DispatcherTimer signalTimer, epgTimer, speakTimer;
+
+    public Engine()
+    {
+        ui = Dispatcher.CurrentDispatcher;
+        worker = new Thread(() => { foreach (var a in work.GetConsumingEnumerable()) { try { a(); } catch (Exception e) { Log(e.ToString()); } } })
+        { IsBackground = true, Name = "rtltv-backend" };
+        worker.Start();
+        signalTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        signalTimer.Tick += (_, _) => PollSignal();
+        epgTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        epgTimer.Tick += (_, _) => PollEpg();
+        speakTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        speakTimer.Tick += (_, _) => { if (SpeakSignal) Say(Signal.Summary, true); };
+    }
+
+    static void Log(string s)
+    {
+        try { File.AppendAllText(Path.Combine(DataDir, "log.txt"), $"{DateTime.Now:s} {s}\n"); } catch { }
+    }
+
+    // ---- keep the display awake while watching ----
+    [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+    const uint ES_CONTINUOUS = 0x80000000, ES_SYSTEM_REQUIRED = 0x1, ES_DISPLAY_REQUIRED = 0x2;
+    bool keepAwake;
+
+    void UpdateSleepPrevention()
+    {
+        bool watching = PlayState is PlayState.Playing or PlayState.Tuning || RecordingPath != null;
+        if (watching == keepAwake) return;
+        keepAwake = watching;
+        // must be called on the UI thread (the state is per thread)
+        SetThreadExecutionState(watching ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED : ES_CONTINUOUS);
+    }
+
+    // ---- lifecycle ----
+    public void Start()
+    {
+        LoadSettings();
+        LoadChannels();
+        LoadEpg();
+        OpenDevice();
+        signalTimer.Start();
+        epgTimer.Start();
+        speakTimer.Start();
+    }
+
+    public void Shutdown()
+    {
+        SaveEpgNow();
+        var done = new ManualResetEventSlim();
+        Q(() =>
+        {
+            if (ctx != IntPtr.Zero) { Native.dvb_record_stop(ctx); Native.dvb_select_service(ctx, -1, IntPtr.Zero, IntPtr.Zero); }
+            if (player != IntPtr.Zero) { Native.player_destroy(player); player = IntPtr.Zero; }
+            if (ctx != IntPtr.Zero) { Native.dvb_close(ctx); ctx = IntPtr.Zero; }
+            done.Set();
+        });
+        done.Wait(5000);
+    }
+
+    void LoadSettings()
+    {
+        try { S = JsonSerializer.Deserialize<Settings>(File.ReadAllText(Path.Combine(DataDir, "settings.json"))) ?? new(); } catch { S = new(); }
+        if (string.IsNullOrEmpty(S.AudioLanguage)) S.AudioLanguage = L10n.IsLithuanian ? "lit" : "eng";
+        L10n.Language = S.Language;
+    }
+
+    public void SaveSettings()
+    {
+        try { File.WriteAllText(Path.Combine(DataDir, "settings.json"), JsonSerializer.Serialize(S, new JsonSerializerOptions { WriteIndented = true })); } catch { }
+    }
+
+    public string RecordingsFolder => !string.IsNullOrEmpty(S.RecordingsPath) ? S.RecordingsPath
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "RTL TV");
+
+    static bool UsbDkInstalled()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\UsbDk");
+            return k != null;
+        }
+        catch { return false; }
+    }
+
+    public unsafe void OpenDevice()
+    {
+        DeviceState = DeviceState.Connecting;
+        int idx = S.DeviceIndex, gain = S.GainAuto ? -1 : (int)(S.GainDb * 10);
+        int bias = S.BiasTee ? 1 : 0;
+        bool preferDk = S.PreferUsbDk;
+        Q(() =>
+        {
+            if (player != IntPtr.Zero) { Native.player_destroy(player); player = IntPtr.Zero; }
+            if (ctx != IntPtr.Zero) { Native.dvb_close(ctx); ctx = IntPtr.Zero; }
+            tunedFreq = 0;
+            var err = new byte[64];
+            bool dk = UsbDkInstalled();
+            var order = preferDk && dk ? new[] { 1, 0 } : dk ? new[] { 0, 1 } : new[] { 0 };
+            IntPtr c = IntPtr.Zero;
+            string errStr = "";
+            int n = 0;
+            var names = new List<string>();
+            foreach (var mode in order)
+            {
+                Native.dvb_set_usbdk(mode);
+                var arr = new Native.DevInfo[8];
+                n = Native.dvb_list_devices(arr, 8);
+                names.Clear();
+                for (int i = 0; i < n; i++)
+                {
+                    var d = arr[i];
+                    var prod = Native.Str(d.product, 128);
+                    names.Add($"{(prod.Length > 0 ? prod : Native.Str(d.name, 128))} {Native.Str(d.serial, 64)}".Trim());
+                }
+                Array.Clear(err);
+                c = Native.dvb_open(n > idx ? idx : 0, gain, bias, err, (nuint)err.Length);
+                errStr = System.Text.Encoding.ASCII.GetString(err).TrimEnd('\0');
+                Log($"open usbdk={mode} devices={n} result={(c != IntPtr.Zero ? "ok" : errStr)}");
+                if (c != IntPtr.Zero) break;
+            }
+            ctx = c;
+            UI(() =>
+            {
+                Devices = names;
+                Raise(nameof(Devices));
+                if (c != IntPtr.Zero) { DeviceState = DeviceState.Ready; ResumePlayback(); }
+                else if (errStr == "busy") DeviceState = dk ? DeviceState.Busy : DeviceState.DriverMissing;
+                else if (errStr == "unsupported-tuner") DeviceState = DeviceState.Unsupported;
+                else DeviceState = DeviceState.NoDevice;
+            });
+        });
+    }
+
+    /// Installs the bundled, signed UsbDk driver (msiexec asks for administrator permission).
+    public void InstallDriver()
+    {
+        var msi = Path.Combine(AppContext.BaseDirectory, "driver", "UsbDk_1.0.22_x64.msi");
+        Say(L10n.T("Installing driver…"));
+        Task.Run(() =>
+        {
+            int code = -1;
+            try
+            {
+                var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("msiexec.exe", $"/i \"{msi}\" /passive /norestart")
+                { UseShellExecute = true, Verb = "runas" });
+                p?.WaitForExit();
+                code = p?.ExitCode ?? -1;
+            }
+            catch (Exception e) { Log("driver install: " + e.Message); }
+            UI(() =>
+            {
+                bool ok = code == 0 || code == 3010;
+                Say(ok ? L10n.T("Driver installed. Reconnect the receiver if it is not found.") : L10n.T("Driver installation failed or was cancelled."));
+                if (ok) { S.PreferUsbDk = true; SaveSettings(); OpenDevice(); }
+            });
+        });
+    }
+
+    public void ApplyGain()
+    {
+        int gain = S.GainAuto ? -1 : (int)(S.GainDb * 10);
+        SaveSettings();
+        Q(() => { if (ctx != IntPtr.Zero) Native.dvb_set_gain(ctx, gain); });
+    }
+
+    public void ApplyBias()
+    {
+        int on = S.BiasTee ? 1 : 0;
+        SaveSettings();
+        Q(() => { if (ctx != IntPtr.Zero) Native.dvb_set_bias_tee(ctx, on); });
+    }
+
+    void ResumePlayback()
+    {
+        if (Channels.Count == 0) return;
+        var target = Channels[0];
+        if (S.StartLast && Channels.FirstOrDefault(c => c.Id == S.LastChannel) is { } last) target = last;
+        Play(target);
+    }
+
+    // ---- channels ----
+    void LoadChannels()
+    {
+        try
+        {
+            var list = JsonSerializer.Deserialize<List<Channel>>(File.ReadAllText(Path.Combine(DataDir, "channels.json")));
+            if (list != null) foreach (var c in list) Channels.Add(c);
+        }
+        catch { }
+    }
+
+    public void SaveChannels()
+    {
+        try { File.WriteAllText(Path.Combine(DataDir, "channels.json"), JsonSerializer.Serialize(Channels.ToList())); } catch { }
+    }
+
+    public int Number(Channel ch) => Channels.IndexOf(Channels.FirstOrDefault(c => c.Id == ch.Id) ?? ch) + 1;
+
+    public void ToggleFavorite(Channel ch) { ch.Favorite = !ch.Favorite; SaveChannels(); Raise(nameof(Channels)); }
+    public void Rename(Channel ch, string name) { if (name.Length > 0) { ch.Name = name; SaveChannels(); Raise(nameof(Channels)); } }
+    public void Delete(Channel ch) { Channels.Remove(ch); SaveChannels(); if (CurrentId == ch.Id) StopPlayback(); }
+    public void Move(Channel ch, int d)
+    {
+        int i = Channels.IndexOf(ch), j = i + d;
+        if (i < 0 || j < 0 || j >= Channels.Count) return;
+        Channels.Move(i, j);
+        SaveChannels();
+    }
+
+    // ---- playback ----
+    DispatcherTimer? zapTimer;
+
+    public void Play(Channel ch, bool preview = false)
+    {
+        if (DeviceState != DeviceState.Ready) return;
+        if (!preview) PreviewChannel = null;
+        CurrentId = ch.Id;
+        if (!preview) { S.LastChannel = ch.Id; SaveSettings(); }
+        PlayState = PlayState.Tuning;
+        Tracks = new(); Raise(nameof(Tracks));
+        AudioIndex = -1; SubtitleIndex = -1;
+        StopRecording();
+        if (S.Announce)
+        {
+            var text = $"{Number(ch)}. {ch.Name}";
+            if (NowNext(ch).now is { } now) text += $". {L10n.T("Now")}: {now.Title}";
+            Say(text);
+        }
+        zapTimer?.Stop();
+        zapTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        zapTimer.Tick += (_, _) => { zapTimer.Stop(); var c = ch; Q(() => StartChannel(c)); };
+        zapTimer.Start();
+    }
+
+    void StartChannel(Channel ch)
+    {
+        if (ctx == IntPtr.Zero) return;
+        Native.dvb_select_service(ctx, -1, IntPtr.Zero, IntPtr.Zero);
+        if (player != IntPtr.Zero) { Native.player_destroy(player); player = IntPtr.Zero; }
+        string? cur = null;
+        ui.Invoke(() => cur = CurrentId);
+        if (cur != ch.Id) return;
+
+        if (ch.Scrambled)
+        {
+            UI(() => { if (CurrentId == ch.Id) PlayState = PlayState.Scrambled; });
+            if (tunedFreq != ch.Freq) { Native.dvb_tune(ctx, ch.Freq, ch.Bw, 3000); tunedFreq = ch.Freq; tunedBw = ch.Bw; }
+            return;
+        }
+        bool locked = true;
+        if (tunedFreq != ch.Freq || tunedBw != ch.Bw)
+        {
+            locked = Native.dvb_tune(ctx, ch.Freq, ch.Bw, 3000) == 1;
+            tunedFreq = ch.Freq;
+            tunedBw = ch.Bw;
+        }
+        eventCb ??= (ev, _) => PlayerEvent(ev);
+        var p = Native.player_create(IntPtr.Zero, eventCb, IntPtr.Zero);
+        if (p == IntPtr.Zero) return;
+        Native.player_set_window(p, PreviewHwnd != IntPtr.Zero ? PreviewHwnd : VideoHwnd);
+        Native.player_set_audio_language(p, Native.Utf8Z(S.AudioLanguage));
+        Native.player_set_deinterlace(p, S.Deinterlace ? 1 : 0);
+        Native.player_set_volume(p, (float)(Muted ? 0 : S.Volume));
+        Native.player_set_subtitles(p, S.SubtitlesDefault ? 1 : 0);
+        player = p;
+        Native.dvb_select_service(ctx, ch.Sid, Native.PlayerFeed, p);
+        UI(() => { if (CurrentId == ch.Id) PlayState = locked ? PlayState.Tuning : PlayState.NoSignal; });
+    }
+
+    unsafe void PlayerEvent(int ev)
+    {
+        switch (ev)
+        {
+            case Native.EV_STREAMS:
+                Q(() =>
+                {
+                    if (player == IntPtr.Zero) return;
+                    var arr = new Native.Track[32];
+                    int n = Native.player_get_tracks(player, arr, 32);
+                    int a = Native.player_current_audio(player), s = Native.player_current_subtitle(player);
+                    var list = new List<TrackInfo>();
+                    for (int i = 0; i < n; i++)
+                    {
+                        var t = arr[i];
+                        list.Add(new TrackInfo
+                        {
+                            Index = t.index, Kind = t.kind, Codec = Native.Str(t.codec, 32), Lang = Native.Str(t.lang, 8),
+                            Channels = t.channels, AudioDescription = t.audio_description != 0
+                        });
+                    }
+                    UI(() => { Tracks = list; Raise(nameof(Tracks)); AudioIndex = a; SubtitleIndex = s; });
+                });
+                break;
+            case Native.EV_FIRST_VIDEO:
+            case Native.EV_FIRST_AUDIO:
+            case Native.EV_DATA_BACK:
+                Q(() =>
+                {
+                    int w = 0, h = 0, il = 0;
+                    if (player != IntPtr.Zero) Native.player_video_info(player, out w, out h, IntPtr.Zero, out il);
+                    UI(() =>
+                    {
+                        if (PlayState != PlayState.Scrambled) PlayState = PlayState.Playing;
+                        VideoInfo = w > 0 ? $"{w}×{h}{(il != 0 ? " (" + L10n.T("interlaced") + ")" : "")}" : "";
+                        Raise(nameof(VideoInfo));
+                    });
+                });
+                break;
+            case Native.EV_NO_DATA:
+                UI(() => { if (PlayState is PlayState.Playing or PlayState.Tuning) PlayState = PlayState.NoSignal; });
+                break;
+        }
+    }
+
+    public void StopPlayback()
+    {
+        CurrentId = null;
+        PlayState = PlayState.Idle;
+        StopRecording();
+        Q(() =>
+        {
+            if (ctx != IntPtr.Zero) Native.dvb_select_service(ctx, -1, IntPtr.Zero, IntPtr.Zero);
+            if (player != IntPtr.Zero) { Native.player_destroy(player); player = IntPtr.Zero; }
+        });
+    }
+
+    public void Next() => StepChannel(1);
+    public void Previous() => StepChannel(-1);
+    void StepChannel(int d)
+    {
+        if (Channels.Count == 0) return;
+        int i = Channels.ToList().FindIndex(c => c.Id == CurrentId);
+        int j = i + d;
+        if (j >= Channels.Count) j = 0;
+        if (j < 0) j = Channels.Count - 1;
+        Play(Channels[j]);
+    }
+    public void PlayNumber(int n) { if (n >= 1 && n <= Channels.Count) Play(Channels[n - 1]); }
+
+    void ApplyVolume()
+    {
+        float v = (float)(Muted ? 0 : S.Volume);
+        Q(() => { if (player != IntPtr.Zero) Native.player_set_volume(player, v); });
+    }
+    public void VolumeStep(double d) { Muted = false; Volume = S.Volume + d; }
+
+    public void SelectAudio(int idx) { AudioIndex = idx; Q(() => { if (player != IntPtr.Zero) Native.player_select_audio(player, idx); }); }
+    public void SelectSubtitle(int idx) { SubtitleIndex = idx; Q(() => { if (player != IntPtr.Zero) Native.player_select_subtitle(player, idx); }); }
+    public void SetDeinterlace(bool on) { S.Deinterlace = on; SaveSettings(); Q(() => { if (player != IntPtr.Zero) Native.player_set_deinterlace(player, on ? 1 : 0); }); }
+
+    // ---- signal ----
+    bool pollPending;
+    unsafe void PollSignal()
+    {
+        if (pollPending) return;
+        pollPending = true;
+        Q(() =>
+        {
+            try
+            {
+                if (ctx == IntPtr.Zero) return;
+                if (Native.dvb_is_alive(ctx) == 0) { UI(() => { DeviceState = DeviceState.Lost; PlayState = PlayState.Idle; }); return; }
+                Native.dvb_get_signal(ctx, out var s);
+                var info = new SignalInfo
+                {
+                    Locked = s.locked != 0, HasSignal = s.has_signal != 0, Strength = s.strength, Cnr = s.cnr, Per = s.per,
+                    Modulation = Native.Str(s.modulation, 8), CodeRate = Native.Str(s.code_rate, 8), Guard = Native.Str(s.guard, 8),
+                    Fft = Native.Str(s.fft, 4), Freq = s.freq, Bw = s.bw
+                };
+                if (s.locked == 0 && player != IntPtr.Zero)
+                {
+                    unlockedPolls++;
+                    if (unlockedPolls % 4 == 3) Native.dvb_restart_acquisition(ctx);
+                }
+                else unlockedPolls = 0;
+                UI(() => Signal = info);
+            }
+            finally { UI(() => pollPending = false); }
+        });
+    }
+
+    public void Say(string text, bool forceSpeech = false)
+    {
+        Announce?.Invoke(text);
+        if (forceSpeech || TunerSpeak && forceSpeech)
+        {
+            try
+            {
+                synth ??= new System.Speech.Synthesis.SpeechSynthesizer();
+                synth.SpeakAsyncCancelAll();
+                synth.SpeakAsync(text);
+            }
+            catch { }
+        }
+    }
+
+    // ---- recording ----
+    public void ToggleRecording()
+    {
+        if (RecordingPath != null) { StopRecording(); return; }
+        if (Current is not { } ch || PlayState is not (PlayState.Playing or PlayState.Tuning)) return;
+        var folder = RecordingsFolder;
+        Directory.CreateDirectory(folder);
+        var title = ch.Name;
+        if (NowNext(ch).now is { } now) title += " - " + now.Title;
+        foreach (var c in Path.GetInvalidFileNameChars()) title = title.Replace(c, '-');
+        var path = Path.Combine(folder, $"{title} {DateTime.Now:yyyy-MM-dd HH.mm}.ts");
+        Q(() =>
+        {
+            if (ctx == IntPtr.Zero) return;
+            bool ok = Native.dvb_record_start(ctx, Native.Utf8Z(path)) == 0;
+            UI(() => { if (ok) { RecordingStart = DateTime.Now; RecordingPath = path; } });
+        });
+    }
+
+    public void StopRecording()
+    {
+        if (RecordingPath == null) return;
+        RecordingPath = null;
+        Q(() => { if (ctx != IntPtr.Zero) Native.dvb_record_stop(ctx); });
+    }
+
+    // ---- EPG ----
+    public (EpgEvent? now, EpgEvent? next) NowNext(Channel ch)
+    {
+        if (!Epg.TryGetValue(ch.EpgKey, out var list)) return (null, null);
+        var d = DateTime.UtcNow;
+        int i = list.FindIndex(e => e.IsOn(d));
+        if (i >= 0) return (list[i], i + 1 < list.Count ? list[i + 1] : null);
+        return (null, list.FirstOrDefault(e => e.Start > d));
+    }
+
+    public List<EpgEvent> EventsFor(Channel ch, DateTime localDay)
+    {
+        var start = localDay.Date.ToUniversalTime();
+        var end = start.AddDays(1);
+        return Epg.TryGetValue(ch.EpgKey, out var l) ? l.Where(e => e.End > start && e.Start < end).ToList() : new();
+    }
+
+    uint epgVersion = uint.MaxValue;
+    void PollEpg()
+    {
+        Q(() =>
+        {
+            if (ctx == IntPtr.Zero) return;
+            uint v = Native.dvb_epg_version(ctx);
+            if (v == epgVersion) return;
+            epgVersion = v;
+            int n = Native.dvb_epg_snapshot(ctx, out var ptr);
+            var fresh = new Dictionary<string, List<EpgEvent>>();
+            int size = Marshal.SizeOf<Native.Event>();
+            for (int i = 0; i < n; i++)
+            {
+                var e = Marshal.PtrToStructure<Native.Event>(ptr + i * size);
+                var key = $"{e.onid}-{e.tsid}-{e.sid}";
+                if (!fresh.TryGetValue(key, out var l)) fresh[key] = l = new();
+                l.Add(new EpgEvent
+                {
+                    Key = key, EventId = e.event_id, Start = DateTimeOffset.FromUnixTimeSeconds(e.start).UtcDateTime, Duration = e.duration,
+                    Title = Native.FromUtf8(e.title), Text = Native.FromUtf8(e.text), Content = e.content, Rating = e.rating
+                });
+            }
+            if (ptr != IntPtr.Zero) Native.dvb_epg_free(ptr, n);
+            UI(() => MergeEpg(fresh));
+        });
+    }
+
+    void MergeEpg(Dictionary<string, List<EpgEvent>> fresh)
+    {
+        var cutoff = DateTime.UtcNow.AddHours(-6);
+        foreach (var (key, list) in fresh)
+        {
+            var sorted = list.OrderBy(e => e.Start).ToList();
+            var old = Epg.TryGetValue(key, out var o) ? o.Where(e => e.End > cutoff) : Enumerable.Empty<EpgEvent>();
+            var first = sorted.First().Start; var last = sorted.Last().End;
+            var byStart = old.Where(e => e.End <= first || e.Start >= last).ToDictionary(e => e.Start);
+            foreach (var e in sorted) byStart[e.Start] = e;
+            Epg[key] = byStart.Values.OrderBy(e => e.Start).ToList();
+        }
+        EpgChanged?.Invoke();
+        Raise(nameof(Epg));
+        ScheduleEpgSave();
+    }
+
+    void LoadEpg()
+    {
+        try
+        {
+            var d = JsonSerializer.Deserialize<Dictionary<string, List<EpgEvent>>>(File.ReadAllText(Path.Combine(DataDir, "epg.json")));
+            if (d != null)
+            {
+                var cutoff = DateTime.UtcNow.AddHours(-6);
+                Epg = d.ToDictionary(kv => kv.Key, kv => kv.Value.Where(e => e.End > cutoff).ToList());
+            }
+        }
+        catch { }
+    }
+
+    DispatcherTimer? epgSaveTimer;
+    void ScheduleEpgSave()
+    {
+        epgSaveTimer?.Stop();
+        epgSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        epgSaveTimer.Tick += (_, _) => { epgSaveTimer.Stop(); SaveEpgNow(); };
+        epgSaveTimer.Start();
+    }
+
+    void SaveEpgNow()
+    {
+        var snap = Epg.ToDictionary(kv => kv.Key, kv => kv.Value.ToList());
+        try { File.WriteAllText(Path.Combine(DataDir, "epg.json"), JsonSerializer.Serialize(snap)); } catch { }
+    }
+
+    public void GrabEpg()
+    {
+        if (DeviceState != DeviceState.Ready || EpgGrabbing || Scanning) return;
+        var muxes = Channels.GroupBy(c => c.Freq).Select(g => (g.Key, g.First().Bw)).ToList();
+        if (muxes.Count == 0) return;
+        var resume = Current;
+        EpgGrabbing = true;
+        StopRecording();
+        cancel = false;
+        Q(() =>
+        {
+            Native.dvb_select_service(ctx, -1, IntPtr.Zero, IntPtr.Zero);
+            if (player != IntPtr.Zero) { Native.player_destroy(player); player = IntPtr.Zero; }
+            uint lastVer = 0;
+            for (int i = 0; i < muxes.Count && !cancel; i++)
+            {
+                int k = i;
+                UI(() => EpgProgress = L10n.F("Updating guide… {0} of {0}", k + 1, muxes.Count));
+                if (Native.dvb_tune(ctx, muxes[i].Key, muxes[i].Bw, 3000) != 1) continue;
+                uint last = Native.dvb_epg_sections(ctx);
+                double stable = 0, total = 0;
+                while (total < 40 && stable < 5 && !cancel)
+                {
+                    Thread.Sleep(500);
+                    total += 0.5;
+                    uint now = Native.dvb_epg_sections(ctx);
+                    stable = now == last ? stable + 0.5 : 0;
+                    last = now;
+                    uint v = Native.dvb_epg_version(ctx);
+                    if (v == lastVer) stable += 0.5; else { stable = 0; lastVer = v; }
+                }
+            }
+            tunedFreq = 0;
+            UI(() =>
+            {
+                EpgGrabbing = false;
+                EpgProgress = "";
+                PollEpg();
+                if (resume != null) Play(resume);
+            });
+        });
+    }
+
+    public void CancelLongTask() => cancel = true;
+
+    // ---- scanning ----
+    unsafe List<Channel> Services(uint freq, uint bw)
+    {
+        var arr = new Native.Service[128];
+        int n = Native.dvb_get_services(ctx, arr, 128);
+        var o = new List<Channel>();
+        var tv = new HashSet<int> { 0x01, 0x11, 0x16, 0x19, 0x1f, 0x02, 0x0a };
+        for (int i = 0; i < n; i++)
+        {
+            var s = arr[i];
+            if (s.type != 0 && !tv.Contains(s.type)) continue;
+            if (s.type == 0 && s.has_video == 0 && s.has_audio == 0) continue;
+            var name = Native.Str(s.name, 128);
+            if (name.Length == 0) name = $"{L10n.T("Program")} {s.sid}";
+            o.Add(new Channel
+            {
+                Freq = freq, Bw = bw, Sid = s.sid, Onid = s.onid, Tsid = s.tsid, Name = name, Provider = Native.Str(s.provider, 128),
+                Type = s.type, Lcn = s.lcn, Scrambled = s.scrambled != 0, HasVideo = s.has_video != 0, HasAudio = s.has_audio != 0
+            });
+        }
+        return o;
+    }
+
+    public void AutoScan(List<ScanStep> plan, bool keepOthers)
+    {
+        if (DeviceState != DeviceState.Ready || Scanning) return;
+        Scanning = true;
+        ScanProgress = 0;
+        ScanLog.Clear();
+        StopRecording();
+        var previous = CurrentId;
+        CurrentId = null;
+        PlayState = PlayState.Idle;
+        cancel = false;
+        Q(() =>
+        {
+            Native.dvb_select_service(ctx, -1, IntPtr.Zero, IntPtr.Zero);
+            if (player != IntPtr.Zero) { Native.player_destroy(player); player = IntPtr.Zero; }
+            var found = new List<Channel>();
+            var scanned = new HashSet<uint>();
+            for (int i = 0; i < plan.Count && !cancel; i++)
+            {
+                var st = plan[i];
+                double prog = (double)i / Math.Max(plan.Count, 1);
+                UI(() => ScanProgress = prog);
+                scanned.Add(st.Freq);
+                bool locked = Native.dvb_tune(ctx, st.Freq, st.Bw, 2000) == 1;
+                List<Channel> svcs = new();
+                if (locked) { Native.dvb_wait_services(ctx, 8000); svcs = Services(st.Freq, st.Bw); }
+                Native.dvb_get_signal(ctx, out var s);
+                string? line = null;
+                if (svcs.Count > 0) { found.AddRange(svcs); line = $"{st.Place}: {string.Join(", ", svcs.Select(c => c.Name))}"; }
+                else if (s.has_signal != 0)
+                    line = L10n.F("{0} MHz: transmission found, but the signal is too weak (quality {0} dB).", st.Mhz, s.cnr.ToString("0", CultureInfo.InvariantCulture));
+                if (line != null) { var l = line; UI(() => { ScanLog.Add(l); Say(l); }); }
+            }
+            bool cancelled = cancel;
+            tunedFreq = 0;
+            UI(() =>
+            {
+                ScanProgress = 1;
+                Scanning = false;
+                FinishScan(found, scanned, keepOthers || cancelled, previous);
+                var msg = cancelled ? L10n.T("Scan stopped.") : found.Count == 0 ? L10n.T("Nothing found. Check the antenna.") : L10n.F("Scan finished: {0} channels found.", found.Count);
+                ScanLog.Add(msg);
+                Say(msg);
+            });
+        });
+    }
+
+    void FinishScan(List<Channel> found, HashSet<uint> scanned, bool keepOthers, string? previous)
+    {
+        var favs = Channels.Where(c => c.Favorite).Select(c => c.Id).ToHashSet();
+        var result = keepOthers ? Channels.Where(c => !scanned.Contains(c.Freq)).ToList() : new List<Channel>();
+        var sorted = found.Select((c, i) => (c, i))
+            .OrderBy(x => x.c.Lcn > 0 ? x.c.Lcn : int.MaxValue).ThenBy(x => x.c.IsRadio).ThenBy(x => x.i).Select(x => x.c);
+        foreach (var ch in sorted)
+        {
+            if (result.Any(r => r.Id == ch.Id)) continue;
+            if (favs.Contains(ch.Id)) ch.Favorite = true;
+            result.Add(ch);
+        }
+        if (!keepOthers || found.Count > 0 || Channels.Count == 0)
+        {
+            Channels.Clear();
+            foreach (var c in result) Channels.Add(c);
+            SaveChannels();
+        }
+        if (previous != null && Channels.FirstOrDefault(c => c.Id == previous) is { } p) Play(p);
+        else if (Channels.Count > 0) Play(Channels[0]);
+    }
+
+    public void CancelScan() => cancel = true;
+
+    // ---- radio-style manual tuner ----
+    public void SetTunerPlan(List<ScanStep> plan)
+    {
+        var curFreq = TunerStep?.Freq ?? 0;
+        TunerPlan = plan;
+        int i = plan.FindIndex(s => s.Freq == curFreq);
+        TunerIndex = i >= 0 ? i : 0;
+    }
+
+    public void TunerStepBy(int dir)
+    {
+        if (TunerPlan.Count == 0) return;
+        TunerGo(((TunerIndex + dir) % TunerPlan.Count + TunerPlan.Count) % TunerPlan.Count);
+    }
+
+    public void TunerGo(int index)
+    {
+        if (DeviceState != DeviceState.Ready || TunerPlan.Count == 0 || Scanning) return;
+        TunerIndex = Math.Clamp(index, 0, TunerPlan.Count - 1);
+        TunerTune(TunerPlan[TunerIndex], 2500);
+    }
+
+    public void TunerExact(double mhz, int bwMHz)
+    {
+        if (DeviceState != DeviceState.Ready || Scanning) return;
+        TunerTune(new ScanStep(mhz.ToString("0.000", CultureInfo.InvariantCulture), (uint)Math.Round(mhz * 1e6), (uint)(bwMHz * 1_000_000)), 3000);
+    }
+
+    void TunerTune(ScanStep st, int timeout)
+    {
+        int g = Bump();
+        TunerSeeking = false;
+        TunerBegin();
+        Q(() =>
+        {
+            if (g != gen || ctx == IntPtr.Zero) return;
+            bool locked = Native.dvb_tune(ctx, st.Freq, st.Bw, timeout) == 1;
+            tunedFreq = st.Freq; tunedBw = st.Bw;
+            TunerProbe(st, locked, g);
+        });
+    }
+
+    public void TunerSeek(int dir)
+    {
+        if (DeviceState != DeviceState.Ready || TunerPlan.Count == 0 || Scanning) return;
+        int g = Bump();
+        var plan = TunerPlan;
+        int start = TunerIndex;
+        TunerSeeking = true;
+        TunerBegin();
+        ManualMessage = L10n.T("Searching") + "…";
+        Q(() =>
+        {
+            if (ctx == IntPtr.Zero) return;
+            int i = start;
+            for (int k = 0; k < plan.Count; k++)
+            {
+                if (g != gen) return;
+                i = ((i + dir) % plan.Count + plan.Count) % plan.Count;
+                int idx = i;
+                UI(() => { if (g == gen) TunerIndex = idx; });
+                var st = plan[i];
+                bool locked = Native.dvb_tune(ctx, st.Freq, st.Bw, 1500) == 1;
+                tunedFreq = st.Freq; tunedBw = st.Bw;
+                Native.dvb_get_signal(ctx, out var s);
+                if (locked || s.has_signal != 0) { TunerProbe(st, locked, g); return; }
+            }
+            UI(() =>
+            {
+                if (g != gen) return;
+                TunerSeeking = false;
+                ManualMessage = L10n.T("Nothing found. Check the antenna.");
+                TunerAnnounce(ManualMessage);
+            });
+        });
+    }
+
+    public void TunerStop() { Bump(); TunerSeeking = false; }
+
+    void TunerBegin()
+    {
+        StopRecording();
+        ManualServices.Clear();
+        ManualMessage = L10n.T("Tuning…");
+        if (CurrentId != null) StopPlayback();
+        PreviewChannel = null;
+    }
+
+    void TunerProbe(ScanStep st, bool locked, int g)
+    {
+        var list = new List<Channel>();
+        if (locked) { Native.dvb_wait_services(ctx, 5000); list = Services(st.Freq, st.Bw); }
+        Native.dvb_get_signal(ctx, out var s);
+        UI(() =>
+        {
+            if (g != gen) return;
+            TunerSeeking = false;
+            ManualServices.Clear();
+            foreach (var c in list) ManualServices.Add(c);
+            string msg;
+            if (list.Count > 0) msg = $"{st.Place}: {string.Join(", ", list.Select(c => c.Name))}. " + L10n.F("{0} services found.", list.Count);
+            else if (s.has_signal != 0) msg = $"{st.Place}: " + L10n.F("{0} MHz: transmission found, but the signal is too weak (quality {0} dB).", st.Mhz, s.cnr.ToString("0", CultureInfo.InvariantCulture));
+            else msg = $"{st.Place}: {L10n.T("No signal")}";
+            ManualMessage = msg;
+            TunerAnnounce(msg);
+            var first = list.FirstOrDefault(c => !c.Scrambled && !c.IsRadio) ?? list.FirstOrDefault(c => !c.Scrambled);
+            if (first != null) Preview(first);
+        });
+    }
+
+    void TunerAnnounce(string text) => Say(text, TunerSpeak);
+
+    public void Preview(Channel ch) { PreviewChannel = ch; Play(ch, preview: true); }
+    public bool IsSaved(Channel ch) => Channels.Any(c => c.Id == ch.Id);
+    public void SaveChannel(Channel ch)
+    {
+        if (!IsSaved(ch)) { Channels.Add(ch); SaveChannels(); }
+        if (PreviewChannel?.Id == ch.Id) { PreviewChannel = null; S.LastChannel = ch.Id; SaveSettings(); }
+    }
+
+    // ---- device report ----
+    public void MakeDeviceReport(Action<string> done)
+    {
+        bool wasOpen = DeviceState == DeviceState.Ready;
+        StopRecording();
+        CurrentId = null;
+        PlayState = PlayState.Idle;
+        var ver = typeof(Engine).Assembly.GetName().Version?.ToString(3) ?? "?";
+        Q(() =>
+        {
+            if (ctx != IntPtr.Zero) Native.dvb_select_service(ctx, -1, IntPtr.Zero, IntPtr.Zero);
+            if (player != IntPtr.Zero) { Native.player_destroy(player); player = IntPtr.Zero; }
+            if (ctx != IntPtr.Zero) { Native.dvb_close(ctx); ctx = IntPtr.Zero; }
+            tunedFreq = 0;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"RTL TV {ver}, {RuntimeInformation.OSDescription}, {RuntimeInformation.OSArchitecture}");
+            sb.AppendLine($"UsbDk installed: {UsbDkInstalled()}");
+            foreach (var mode in UsbDkInstalled() ? new[] { 0, 1 } : new[] { 0 })
+            {
+                Native.dvb_set_usbdk(mode);
+                var buf = new byte[256 * 1024];
+                int n = Native.dvb_device_report(buf, (nuint)buf.Length);
+                sb.AppendLine($"--- backend: {(mode == 1 ? "UsbDk" : "WinUSB")} ---");
+                sb.AppendLine(System.Text.Encoding.UTF8.GetString(buf, 0, Math.Max(0, n)));
+            }
+            sb.AppendLine("--- Windows USB devices (PnP) ---");
+            sb.AppendLine(PnpList());
+            var text = sb.ToString();
+            UI(() =>
+            {
+                DeviceReport = text;
+                try { Clipboard.SetText(text); } catch { }
+                Say(L10n.T("Device report copied to the clipboard."));
+                done(text);
+                if (wasOpen || DeviceState != DeviceState.Ready) OpenDevice();
+            });
+        });
+    }
+
+    static string PnpList()
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("pnputil.exe", "/enum-devices /connected /drivers")
+            { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+            using var p = System.Diagnostics.Process.Start(psi);
+            var o = p?.StandardOutput.ReadToEnd() ?? "";
+            p?.WaitForExit(15000);
+            // keep only USB devices
+            var blocks = o.Replace("\r", "").Split("\n\n");
+            return string.Join("\n\n", blocks.Where(b => b.Contains("USB\\VID_", StringComparison.OrdinalIgnoreCase)));
+        }
+        catch (Exception e) { return e.Message; }
+    }
+}

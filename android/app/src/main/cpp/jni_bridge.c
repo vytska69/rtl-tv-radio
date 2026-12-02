@@ -1,0 +1,213 @@
+/* JNI bridge between the Android app (lt.rtltv.Native) and dvbcore. GPL-2.0-or-later */
+#include <jni.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <errno.h>
+#include <pthread.h>
+#include "dvbcore.h"
+#include "devreport.h"
+
+static char g_err[64];
+static int g_out_fd = -1;
+static pthread_mutex_t g_out_lk = PTHREAD_MUTEX_INITIALIZER;
+
+/* ---- tiny JSON builder ---- */
+typedef struct { char *b; size_t n, cap; } js;
+static void js_add(js *j, const char *s, size_t n)
+{
+	if (j->n + n + 1 > j->cap) {
+		size_t nc = j->cap ? j->cap * 2 : 4096;
+		while (nc < j->n + n + 1) nc *= 2;
+		char *nb = realloc(j->b, nc);
+		if (!nb) return;
+		j->b = nb; j->cap = nc;
+	}
+	memcpy(j->b + j->n, s, n);
+	j->n += n;
+	j->b[j->n] = 0;
+}
+static void js_raw(js *j, const char *s) { js_add(j, s, strlen(s)); }
+static void js_str(js *j, const char *s)
+{
+	js_add(j, "\"", 1);
+	for (const unsigned char *p = (const unsigned char *)s; p && *p; p++) {
+		char e[8];
+		if (*p == '"' || *p == '\\') { e[0] = '\\'; e[1] = (char)*p; js_add(j, e, 2); }
+		else if (*p < 0x20) { snprintf(e, sizeof e, "\\u%04x", *p); js_add(j, e, 6); }
+		else js_add(j, (const char *)p, 1);
+	}
+	js_add(j, "\"", 1);
+}
+static void js_num(js *j, const char *key, double v, int first)
+{
+	char b[96];
+	snprintf(b, sizeof b, "%s\"%s\":%.3f", first ? "" : ",", key, v);
+	js_raw(j, b);
+}
+static jstring js_finish(JNIEnv *env, js *j)
+{
+	jstring r = (*env)->NewStringUTF(env, j->b ? j->b : "");
+	free(j->b);
+	return r;
+}
+
+#define FN(name) Java_lt_rtltv_Native_##name
+#define CTX(p) ((dvb_ctx *)(intptr_t)(p))
+
+JNIEXPORT jlong JNICALL FN(open)(JNIEnv *env, jclass cls, jint fd, jint gain, jboolean bias)
+{
+	(void)env; (void)cls;
+	g_err[0] = 0;
+	dvb_ctx *c = dvb_open_fd(fd, gain, bias ? 1 : 0, g_err, sizeof g_err);
+	return (jlong)(intptr_t)c;
+}
+
+JNIEXPORT jstring JNICALL FN(lastError)(JNIEnv *env, jclass cls) { (void)cls; return (*env)->NewStringUTF(env, g_err); }
+
+JNIEXPORT void JNICALL FN(close)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; if (c) dvb_close(CTX(c)); }
+JNIEXPORT jboolean JNICALL FN(alive)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; return c && dvb_is_alive(CTX(c)); }
+JNIEXPORT void JNICALL FN(setGain)(JNIEnv *env, jclass cls, jlong c, jint g) { (void)env; (void)cls; dvb_set_gain(CTX(c), g); }
+JNIEXPORT void JNICALL FN(setBias)(JNIEnv *env, jclass cls, jlong c, jboolean on) { (void)env; (void)cls; dvb_set_bias_tee(CTX(c), on ? 1 : 0); }
+JNIEXPORT jboolean JNICALL FN(tune)(JNIEnv *env, jclass cls, jlong c, jint f, jint bw, jint t) { (void)env; (void)cls; return dvb_tune(CTX(c), (uint32_t)f, (uint32_t)bw, t) == 1; }
+JNIEXPORT void JNICALL FN(restartAcquisition)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; dvb_restart_acquisition(CTX(c)); }
+JNIEXPORT jint JNICALL FN(waitServices)(JNIEnv *env, jclass cls, jlong c, jint ms) { (void)env; (void)cls; return dvb_wait_services(CTX(c), ms); }
+
+JNIEXPORT jstring JNICALL FN(signal)(JNIEnv *env, jclass cls, jlong c)
+{
+	(void)cls;
+	dvb_signal s;
+	dvb_get_signal(CTX(c), &s);
+	js j = {0};
+	js_raw(&j, "{");
+	js_num(&j, "locked", s.locked, 1);
+	js_num(&j, "has", s.has_signal, 0);
+	js_num(&j, "strength", s.strength, 0);
+	js_num(&j, "cnr", s.cnr, 0);
+	js_num(&j, "per", s.per, 0);
+	js_raw(&j, ",\"mod\":"); js_str(&j, s.modulation);
+	js_raw(&j, ",\"cr\":"); js_str(&j, s.code_rate);
+	js_raw(&j, ",\"gi\":"); js_str(&j, s.guard);
+	js_raw(&j, ",\"fft\":"); js_str(&j, s.fft);
+	js_raw(&j, "}");
+	return js_finish(env, &j);
+}
+
+JNIEXPORT jstring JNICALL FN(services)(JNIEnv *env, jclass cls, jlong c)
+{
+	(void)cls;
+	dvb_service sv[128];
+	int n = dvb_get_services(CTX(c), sv, 128);
+	js j = {0};
+	js_raw(&j, "[");
+	for (int i = 0; i < n; i++) {
+		if (i) js_raw(&j, ",");
+		js_raw(&j, "{");
+		js_num(&j, "sid", sv[i].sid, 1);
+		js_num(&j, "onid", sv[i].onid, 0);
+		js_num(&j, "tsid", sv[i].tsid, 0);
+		js_num(&j, "lcn", sv[i].lcn, 0);
+		js_num(&j, "type", sv[i].type, 0);
+		js_num(&j, "scr", sv[i].scrambled, 0);
+		js_num(&j, "v", sv[i].has_video, 0);
+		js_num(&j, "a", sv[i].has_audio, 0);
+		js_raw(&j, ",\"name\":"); js_str(&j, sv[i].name);
+		js_raw(&j, ",\"prov\":"); js_str(&j, sv[i].provider);
+		js_raw(&j, "}");
+	}
+	js_raw(&j, "]");
+	return js_finish(env, &j);
+}
+
+static void ts_out(const uint8_t *d, size_t n, void *user)
+{
+	(void)user;
+	pthread_mutex_lock(&g_out_lk);
+	int fd = g_out_fd;
+	size_t o = 0;
+	while (fd >= 0 && o < n) {
+		ssize_t w = write(fd, d + o, n - o);
+		if (w < 0) {
+			if (errno == EINTR) continue;
+			close(fd);
+			g_out_fd = fd = -1;
+			break;
+		}
+		o += (size_t)w;
+	}
+	pthread_mutex_unlock(&g_out_lk);
+}
+
+/* stream one programme (single-program TS) into a pipe write end owned by native code from now on */
+JNIEXPORT void JNICALL FN(startStream)(JNIEnv *env, jclass cls, jlong c, jint sid, jint fd)
+{
+	(void)env; (void)cls;
+	dvb_select_service(CTX(c), -1, NULL, NULL);
+	pthread_mutex_lock(&g_out_lk);
+	if (g_out_fd >= 0) close(g_out_fd);
+	g_out_fd = fd;
+	pthread_mutex_unlock(&g_out_lk);
+	dvb_select_service(CTX(c), sid, ts_out, NULL);
+}
+
+JNIEXPORT void JNICALL FN(stopStream)(JNIEnv *env, jclass cls, jlong c)
+{
+	(void)env; (void)cls;
+	if (c) dvb_select_service(CTX(c), -1, NULL, NULL);
+	pthread_mutex_lock(&g_out_lk);
+	if (g_out_fd >= 0) close(g_out_fd);
+	g_out_fd = -1;
+	pthread_mutex_unlock(&g_out_lk);
+}
+
+JNIEXPORT jboolean JNICALL FN(recordStart)(JNIEnv *env, jclass cls, jlong c, jstring path)
+{
+	(void)cls;
+	const char *p = (*env)->GetStringUTFChars(env, path, NULL);
+	int r = dvb_record_start(CTX(c), p);
+	(*env)->ReleaseStringUTFChars(env, path, p);
+	return r == 0;
+}
+
+JNIEXPORT void JNICALL FN(recordStop)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; dvb_record_stop(CTX(c)); }
+JNIEXPORT jint JNICALL FN(epgVersion)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; return (jint)dvb_epg_version(CTX(c)); }
+JNIEXPORT jint JNICALL FN(epgSections)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; return (jint)dvb_epg_sections(CTX(c)); }
+
+JNIEXPORT jstring JNICALL FN(epg)(JNIEnv *env, jclass cls, jlong c)
+{
+	(void)cls;
+	dvb_event *ev = NULL;
+	int n = dvb_epg_snapshot(CTX(c), &ev);
+	js j = {0};
+	js_raw(&j, "[");
+	for (int i = 0; i < n; i++) {
+		char key[48];
+		snprintf(key, sizeof key, "%u-%u-%u", ev[i].onid, ev[i].tsid, ev[i].sid);
+		if (i) js_raw(&j, ",");
+		js_raw(&j, "{\"k\":"); js_str(&j, key);
+		js_num(&j, "id", ev[i].event_id, 0);
+		js_num(&j, "s", (double)ev[i].start, 0);
+		js_num(&j, "d", ev[i].duration, 0);
+		js_num(&j, "c", ev[i].content, 0);
+		js_num(&j, "r", ev[i].rating, 0);
+		js_raw(&j, ",\"t\":"); js_str(&j, ev[i].title);
+		js_raw(&j, ",\"x\":"); js_str(&j, ev[i].text);
+		js_raw(&j, "}");
+	}
+	js_raw(&j, "]");
+	dvb_epg_free(ev, n);
+	return js_finish(env, &j);
+}
+
+JNIEXPORT jstring JNICALL FN(report)(JNIEnv *env, jclass cls, jint fd)
+{
+	(void)cls;
+	size_t cap = 128 * 1024;
+	char *b = calloc(1, cap);
+	if (!b) return (*env)->NewStringUTF(env, "");
+	dvb_device_report_fd(fd, b, cap);
+	jstring r = (*env)->NewStringUTF(env, b);
+	free(b);
+	return r;
+}

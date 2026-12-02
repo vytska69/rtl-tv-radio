@@ -1,0 +1,41 @@
+name: RTLRadio
+options:
+  bundleIdPrefix: lt.rtlradio
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+targets:
+  RTLRadio:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+      - path: Core
+      - path: ../vendor/rtlsdr
+        includes: ["*.c", "*.h"]
+        compilerFlags: ["-w"]
+    settings:
+      base:
+        PRODUCT_NAME: "RTL Radio"
+        PRODUCT_BUNDLE_IDENTIFIER: lt.rtlradio.app
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "RTL Radio"
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        INFOPLIST_KEY_NSHumanReadableCopyright: "GPL-2.0-or-later"
+        SWIFT_OBJC_BRIDGING_HEADER: App/Bridging.h
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/../vendor/rtlsdr", "/opt/homebrew/include/libusb-1.0"]
+        LIBRARY_SEARCH_PATHS: ["/opt/homebrew/lib"]
+        OTHER_LDFLAGS: ["-lusb-1.0", "-framework", "AudioToolbox"]
+        GCC_PREPROCESSOR_DEFINITIONS: ["rtlsdr_STATIC=1", "$(inherited)"]
+        ENABLE_HARDENED_RUNTIME: NO
+        ENABLE_APP_SANDBOX: NO
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ARCHS: arm64
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

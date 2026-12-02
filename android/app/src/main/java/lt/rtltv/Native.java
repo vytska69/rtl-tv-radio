@@ -1,0 +1,26 @@
+package lt.rtltv;
+
+/** JNI bindings to the DVB-T engine (dvbcore + librtlsdr + libusb). */
+final class Native {
+    static { System.loadLibrary("rtltv"); }
+
+    static native long open(int fd, int gainTenths, boolean bias);
+    static native String lastError();
+    static native void close(long ctx);
+    static native boolean alive(long ctx);
+    static native void setGain(long ctx, int gainTenths);
+    static native void setBias(long ctx, boolean on);
+    static native boolean tune(long ctx, int freq, int bw, int timeoutMs);
+    static native void restartAcquisition(long ctx);
+    static native int waitServices(long ctx, int ms);
+    static native String signal(long ctx);
+    static native String services(long ctx);
+    static native void startStream(long ctx, int sid, int writeFd);
+    static native void stopStream(long ctx);
+    static native boolean recordStart(long ctx, String path);
+    static native void recordStop(long ctx);
+    static native int epgVersion(long ctx);
+    static native int epgSections(long ctx);
+    static native String epg(long ctx);
+    static native String report(int fd);
+}
