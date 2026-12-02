@@ -31,6 +31,16 @@ func formatFreq(_ hz: UInt32) -> String {
 func formatBW(_ hz: Int) -> String { hz >= 1000 ? (hz % 1000 == 0 ? "\(hz / 1000) kHz" : String(format: "%.1f kHz", Double(hz) / 1000)) : "\(hz) Hz" }
 
 /// Parse user input: "96.2" -> MHz, "1413" / "1413k" -> kHz, "145.5m", "1090 MHz".
+/// Parse with an explicit unit ("Hz", "kHz", "MHz"); a unit typed into the text wins.
+func parseFreq(_ s: String, unit: String) -> UInt32? {
+    let t = s.lowercased().replacingOccurrences(of: " ", with: "")
+    if unit == "auto" || t.hasSuffix("hz") || t.hasSuffix("k") || t.hasSuffix("m") { return parseFreq(s) }
+    guard let v = Double(t.replacingOccurrences(of: ",", with: ".")), v > 0 else { return nil }
+    let hz = v * (unit == "MHz" ? 1e6 : unit == "kHz" ? 1e3 : 1)
+    guard hz >= 100_000, hz <= 1_800_000_000 else { return nil }
+    return UInt32(hz.rounded())
+}
+
 func parseFreq(_ s: String) -> UInt32? {
     var t = s.lowercased().replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: " ", with: "")
     var mult = 0.0

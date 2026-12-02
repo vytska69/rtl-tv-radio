@@ -20,11 +20,11 @@ struct EPGView: View {
         } detail: {
             VStack(spacing: 0) {
                 HStack {
-                    Picker("", selection: $mode) {
+                    Picker(tr("TV Guide"), selection: $mode) {
                         Text(tr("By channel")).tag(0)
                         Text(tr("Now on all channels")).tag(1)
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                     .labelsHidden()
                     .fixedSize()
                     if mode == 0 {

@@ -131,6 +131,8 @@ enum L10n {
         "Sort": "Rikiuoti",
         "Optimize gain": "Optimizuoti stiprinimą",
         "All-band scan": "Visų dažnių paieška",
+        "Unit": "Vienetai",
+        "Auto": "Automatiškai",
         "HF 0.5–30 MHz (MW, SW, CB, amateur)": "HF 0,5–30 MHz (VB, TB, CB, mėgėjai)",
         "VHF/UHF 30–1766 MHz": "VHF/UHF 30–1766 MHz",
         "Read FM station names (RDS)": "Nuskaityti FM stočių pavadinimus (RDS)",

@@ -144,6 +144,7 @@ struct ListenView: View {
     @State private var entry = ""
     @FocusState private var dialFocus: Bool
     @FocusState private var entryFocus: Bool
+    @AppStorage("freqUnit") private var unit = "auto"
 
     static let steps = [100, 500, 1_000, 5_000, 9_000, 10_000, 12_500, 25_000, 50_000, 100_000, 200_000, 1_000_000]
 
@@ -156,12 +157,19 @@ struct ListenView: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 200)
                         .focused($entryFocus)
-                        .onSubmit { if let f = parseFreq(entry) { r.tuneSmart(f); entry = ""; dialFocus = true } }
+                        .onSubmit { if let f = parseFreq(entry, unit: unit) { r.tuneSmart(f); entry = ""; dialFocus = true } }
                         .accessibilityLabel(tr("Enter frequency"))
+                    Picker(tr("Unit"), selection: $unit) {
+                        Text(tr("Auto")).tag("auto")
+                        Text("Hz").tag("Hz")
+                        Text("kHz").tag("kHz")
+                        Text("MHz").tag("MHz")
+                    }
+                    .pickerStyle(.menu).fixedSize()
                     Picker(tr("Mode"), selection: Binding(get: { r.mode }, set: { r.setMode($0) })) {
                         ForEach(Mode.allCases) { Text($0.label).tag($0) }
                     }
-                    .pickerStyle(.segmented).fixedSize()
+                    .pickerStyle(.menu).fixedSize()
                     Picker(tr("Bandwidth"), selection: Binding(get: { r.bandwidth }, set: { r.setBandwidth($0) })) {
                         ForEach(r.mode.bandwidths, id: \.self) { Text(formatBW($0)).tag($0) }
                     }
@@ -501,7 +509,7 @@ struct SpectrumScanView: View {
                     Text(tr("By frequency")).tag(false)
                     Text(tr("Strongest first")).tag(true)
                 }
-                .pickerStyle(.segmented).fixedSize()
+                .pickerStyle(.menu).fixedSize()
                 Spacer()
                 Text(trf("Found %d signals", shown.count)).foregroundStyle(.secondary)
                 Button(tr("Export CSV…")) { export() }.disabled(r.signals.isEmpty)

@@ -652,54 +652,68 @@ final class RadioEngine: ObservableObject {
         }
     }
 
-    /// Seek: find the next signal, wrapping around the band like a radio.
+    /// Seek: find the next station in the given direction across the whole tuning range (0.5–1766 MHz).
     func seek(_ dir: Int) {
-        let f = Double(freq)
-        var lo: Double, hi: Double
-        let threshold: Float
-        let spacing: Double
-        if mode == .wfm && f >= 87.5e6 && f <= 108.1e6 { lo = 87.5e6; hi = 108.0e6; threshold = 15; spacing = 100_000 }
-        else if mode == .wfm { lo = f - 5e6; hi = f + 5e6; threshold = 15; spacing = 100_000 }
-        else if f < 1_800_000 { lo = 531e3; hi = 1_710e3; threshold = 10; spacing = 9_000 }
-        else if f < 30e6 { lo = f - 2e6; hi = f + 2e6; threshold = 10; spacing = 5_000 }
-        else { lo = f - 5e6; hi = f + 5e6; threshold = 10; spacing = Double(max(step, 12_500)) }
-        lo = max(lo, 500e3)
-        hi = min(hi, 1_766e6)
+        guard !busy else { return }
+        let origin = Double(freq)
         let prevMute = muted
         muted = true
-        let res = mode == .wfm ? 5_000.0 : (spacing < 10_000 ? 500 : 2_000)
-        sweep(lo - spacing, hi + spacing, res: res, label: dir > 0 ? tr("Seek up") : tr("Seek down")) { bins, first, bin in
-            self.busy = false
-            self.muted = prevMute
-            guard !bins.isEmpty else { return }
-            let floor = Self.floorLevels(bins, window: Int((self.mode == .wfm ? 2_000_000 : 200_000) / bin))
-            func level(_ x: Double) -> Float {
-                let a = Int((x - spacing * 0.4 - first) / bin), b = Int((x + spacing * 0.4 - first) / bin)
-                var mx: Float = -200, fl: Float = 0
-                if a < 0 || b >= bins.count || a > b { return -200 }
-                for k in a...b where bins[k] > mx { mx = bins[k]; fl = floor[k] }
-                return mx - fl
-            }
-            // raster positions from the current frequency to the band edge, then from the other edge back
-            let start = (f / spacing).rounded() * spacing
-            let steps = Int(((hi - lo) / spacing).rounded()) + 1
-            var x = start
-            var target: Double?
-            for _ in 0..<steps {
-                x += Double(dir) * spacing
-                if x > hi + 1 { x = (lo / spacing).rounded(.up) * spacing }
-                if x < lo - 1 { x = (hi / spacing).rounded(.down) * spacing }
-                if abs(x - start) < 1 { break }
-                if level(x) > threshold && !BandPlan.isSpur(x, width: 0) {
-                    var best = x
-                    while best + Double(dir) * spacing <= hi && best + Double(dir) * spacing >= lo
-                            && level(best + Double(dir) * spacing) > level(best) { best += Double(dir) * spacing }
-                    target = best
-                    break
+        be.cancel = 0
+        seekWindow(from: origin, dir: dir, origin: origin, prevMute: prevMute)
+    }
+
+    private func seekWindow(from: Double, dir: Int, origin: Double, prevMute: Bool) {
+        let hfEdge = 30e6, minF = 500e3, maxF = 1_766e6
+        let isHF = dir > 0 ? from < hfEdge : from <= hfEdge
+        let width = isHF ? 1.5e6 : 8e6
+        var lo: Double, hi: Double
+        if dir > 0 { lo = from; hi = min(from + width, isHF ? hfEdge : maxF) }
+        else { hi = from; lo = max(from - width, isHF ? minF : hfEdge) }
+        let res = isHF ? 500.0 : 5_000.0
+        let label = (dir > 0 ? tr("Seek up") : tr("Seek down")) + " " + formatFreq(UInt32(dir > 0 ? hi : lo))
+        sweep(max(100e3, lo - 30_000), hi + 30_000, res: res, label: label) { bins, first, bin in
+            var found: Double?
+            if !bins.isEmpty {
+                let floor = Self.floorLevels(bins, window: Int((isHF ? 200_000 : 2_000_000) / bin))
+                let minSep = max(BandPlan.raster(origin) * 0.6, 3_000)
+                var i = 0
+                while i < bins.count {
+                    let f0 = first + (Double(i) + 0.5) * bin
+                    let fmBand = f0 >= 87.5e6 && f0 < 108e6
+                    let thr: Float = fmBand ? 15 : 12
+                    if bins[i] - floor[i] < thr { i += 1; continue }
+                    var j = i, pk = i
+                    while j < bins.count && bins[j] - floor[j] > thr - 6 { if bins[j] > bins[pk] { pk = j }; j += 1 }
+                    let f = first + (Double(pk) + 0.5) * bin
+                    let w = Double(j - i) * bin
+                    i = j + 1
+                    if f < minF || BandPlan.isSpur(f, width: w) || BandPlan.isDigital(f) || w > 300_000 { continue }
+                    let ras = BandPlan.raster(f)
+                    let snapped = (f / ras).rounded() * ras
+                    guard snapped >= lo - 1, snapped <= hi + 1 else { continue }
+                    if dir > 0 ? snapped <= origin + minSep : snapped >= origin - minSep { continue }
+                    if found == nil || (dir > 0 ? snapped < found! : snapped > found!) { found = snapped }
                 }
             }
-            if let t = target { self.tune(UInt32(max(500_000, min(t, 1_766_000_000)))) }
-            else { self.tune(self.freq); self.say(tr("no signal")) }
+            if let t = found {
+                self.busy = false
+                self.muted = prevMute
+                let (_, m) = BandPlan.lookup(t)
+                let target = UInt32(max(minF, min(t, maxF)))
+                self.tune(target, mode: m)
+                if m == .wfm { self.setStep(100_000) } else if t < 1_800_000 { self.setStep(9_000) }
+                else if t < hfEdge { self.setStep(5_000) } else { self.setStep(12_500) }
+                return
+            }
+            let atEnd = dir > 0 ? hi >= maxF - 1 : lo <= minF + 1
+            if self.be.cancel != 0 || atEnd {
+                self.busy = false
+                self.muted = prevMute
+                self.tune(self.freq)
+                self.say(tr("no signal"))
+                return
+            }
+            self.seekWindow(from: dir > 0 ? hi : lo, dir: dir, origin: origin, prevMute: prevMute)
         }
     }
 }

@@ -116,7 +116,7 @@ struct ChannelListView: View {
             Picker(tr("Channels"), selection: $filter) {
                 ForEach(ChannelFilter.allCases) { Text($0.label).tag($0) }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .labelsHidden()
             .padding(8)
             .accessibilityLabel(tr("Channels"))

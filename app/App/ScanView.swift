@@ -8,11 +8,11 @@ struct ScanView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $tab) {
+            Picker(tr("Channel scan"), selection: $tab) {
                 Text(tr("Automatic")).tag(0)
                 Text(tr("Manual")).tag(1)
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .labelsHidden()
             .padding()
             .disabled(engine.scanning)
@@ -124,7 +124,7 @@ struct ManualScanView: View {
                     Text("UHF").tag("uhf")
                     Text("VHF").tag("vhf")
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
                 .fixedSize()
                 Spacer()
                 Toggle(tr("Speak results"), isOn: $speakResults)
@@ -237,7 +237,7 @@ struct ManualScanView: View {
                     Picker(tr("Bandwidth"), selection: $bw) {
                         Text("6 MHz").tag(6); Text("7 MHz").tag(7); Text("8 MHz").tag(8)
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                     .fixedSize()
                     Button(tr("Tune")) { engine.tunerExact(freqMHz: freq, bwMHz: bw) }
                 }
