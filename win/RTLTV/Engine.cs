@@ -952,6 +952,9 @@ public sealed class Engine : INotifyPropertyChanged
             if (player != IntPtr.Zero) { Native.player_destroy(player); player = IntPtr.Zero; }
             var found = new List<Channel>();
             var scanned = new HashSet<uint>();
+            var slog = new System.Text.StringBuilder();
+            slog.AppendLine($"RTL TV scan log, {DateTime.Now:yyyy-MM-dd HH:mm:ss}, {plan.Count} steps, gain {(S.GainAuto ? "auto" : S.GainDb.ToString("0.0", CultureInfo.InvariantCulture) + " dB")}, bias-T {S.BiasTee}");
+            slog.AppendLine("MHz      bw  lock signal strength  CNR dB  errors  services");
             for (int i = 0; i < plan.Count && !cancel; i++)
             {
                 var st = plan[i];
@@ -962,6 +965,8 @@ public sealed class Engine : INotifyPropertyChanged
                 List<Channel> svcs = new();
                 if (locked) { Native.dvb_wait_services(ctx, 20000); svcs = Services(st.Freq, st.Bw); }
                 Native.dvb_get_signal(ctx, out var s);
+                slog.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0,7:0.0}  {1,2}  {2,4} {3,6} {4,7}%  {5,6:0.0}  {6,5:0}%  {7}",
+                    st.Freq / 1e6, st.Bw / 1_000_000, locked ? 1 : 0, s.has_signal, s.strength, s.cnr, s.per * 100, svcs.Count));
                 string? line = null;
                 if (svcs.Count > 0) { found.AddRange(svcs); line = $"{st.Place}: {string.Join(", ", svcs.Select(c => c.Name))}"; }
                 else if (s.has_signal != 0)
@@ -973,6 +978,8 @@ public sealed class Engine : INotifyPropertyChanged
             }
             bool cancelled = cancel;
             tunedFreq = 0;
+            slog.AppendLine(cancelled ? "cancelled" : $"done, {found.Count} found");
+            try { File.WriteAllText(Path.Combine(DataDir, "scan.log"), slog.ToString()); } catch { }
             UI(() =>
             {
                 ScanProgress = 1;
@@ -1156,6 +1163,7 @@ public sealed class Engine : INotifyPropertyChanged
             }
             try { sb.AppendLine("--- driver installation log ---"); sb.AppendLine(File.ReadAllText(DriverLogPath)); } catch { sb.AppendLine("(none)"); }
             sb.AppendLine(SetupDriverLog());
+            try { sb.AppendLine("--- last scan ---"); sb.AppendLine(File.ReadAllText(Path.Combine(DataDir, "scan.log"))); } catch { sb.AppendLine("(no scan yet)"); }
             sb.AppendLine("--- Windows USB devices (PnP) ---");
             sb.AppendLine(PnpList());
             try
