@@ -437,12 +437,32 @@ struct sdr_ctx {
 	int au_on;
 	FILE *wav;
 	uint32_t wav_bytes;
+	volatile int tap_fd;
+	int16_t tap_buf[960 * 2];
+	int tap_n, tap_off;
 };
 
 static float lut[256];
 
 static void audio_push(sdr_ctx *c, float l, float r)
 {
+	if (c->tap_fd >= 0) {
+		/* finish a block that was only partly written (keeps L/R and sample alignment) */
+		if (c->tap_off > 0) {
+			ssize_t w = write(c->tap_fd, (char *)c->tap_buf + c->tap_off, sizeof c->tap_buf - (size_t)c->tap_off);
+			if (w > 0) c->tap_off += (int)w;
+			if (c->tap_off >= (int)sizeof c->tap_buf) { c->tap_off = 0; c->tap_n = 0; }
+		}
+		if (c->tap_off == 0) {
+			c->tap_buf[c->tap_n * 2] = (int16_t)fmaxf(-32767, fminf(32767, l * 32767));
+			c->tap_buf[c->tap_n * 2 + 1] = (int16_t)fmaxf(-32767, fminf(32767, r * 32767));
+			if (++c->tap_n == 960) {
+				ssize_t w = write(c->tap_fd, c->tap_buf, sizeof c->tap_buf);
+				if (w > 0 && w < (ssize_t)sizeof c->tap_buf) c->tap_off = (int)w;   /* rest goes out next time */
+				else c->tap_n = 0;                                                  /* written, or dropped when the encoder is behind */
+			}
+		}
+	}
 	pthread_mutex_lock(&c->a_lk);
 	if (c->a_fill < AUD_FRAMES) {
 		c->aud[c->a_wr * 2] = l;
@@ -1051,6 +1071,7 @@ sdr_ctx *sdr_open(int index, char *err, size_t errlen)
 	pthread_mutex_init(&c->usb_lk, NULL);
 	pthread_mutex_init(&c->a_lk, NULL);
 	c->aud = calloc(AUD_FRAMES * 2, sizeof(float));
+	c->tap_fd = -1;
 	c->volume = 0.8f;
 	c->stereo_on = 1;
 	c->deemph_us = 50;
@@ -1343,6 +1364,8 @@ void sdr_record_stop(sdr_ctx *c)
 	pthread_mutex_unlock(&c->lk);
 	if (f) { wav_header(f, n); fclose(f); }
 }
+
+void sdr_set_audio_tap(sdr_ctx *c, int fd) { c->tap_n = 0; c->tap_off = 0; c->tap_fd = fd; }
 
 void sdr_free(void *p) { free(p); }
 

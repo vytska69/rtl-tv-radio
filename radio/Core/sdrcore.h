@@ -93,6 +93,10 @@ int sdr_sweep(sdr_ctx *c, double start_hz, double stop_hz, double resolution_hz,
 	double *first_bin_hz, double *bin_hz, volatile int *cancel, sdr_progress_cb cb, void *user);
 void sdr_free(void *p);
 
+/* copy of the demodulated audio (48 kHz stereo, signed 16-bit, before the volume control) written to fd
+   (non-blocking; dropped when the reader is behind). fd < 0 = off. Used to stream to the iPhone. */
+void sdr_set_audio_tap(sdr_ctx *c, int fd);
+
 #ifdef __cplusplus
 }
 #endif

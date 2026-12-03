@@ -94,6 +94,7 @@ final class RadioEngine: ObservableObject {
         started = true
         if bandwidth == 0 { bandwidth = mode.defaultBandwidth }
         // bandwidth lists changed (TEF-style FM steps): snap an old saved value to the nearest one
+        if UserDefaults.standard.bool(forKey: "shareEnabled") { setSharing(true) }
         if !mode.bandwidths.contains(bandwidth) {
             bandwidth = mode.bandwidths.min(by: { abs($0 - bandwidth) < abs($1 - bandwidth) }) ?? mode.defaultBandwidth
         }
@@ -107,6 +108,16 @@ final class RadioEngine: ObservableObject {
             self?.shutdown()
         }
     }
+
+    // MARK: iPhone sharing
+
+    var server: RadioServer?
+    func setSharing(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "shareEnabled")
+        if on { if server == nil { server = RadioServer(engine: self) }; server?.start() } else { server?.stop() }
+    }
+    /// connect (fd >= 0) or disconnect (-1) the iPhone audio stream
+    func setAudioTap(fd: Int32) { be.q.async { if let c = self.be.ctx { sdr_set_audio_tap(c, fd) } } }
 
     func shutdown() {
         be.q.sync { if let c = be.ctx { sdr_close(c); be.ctx = nil } }

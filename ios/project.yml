@@ -29,3 +29,24 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
+  RTLRadioRemote:
+    type: application
+    platform: iOS
+    sources:
+      - path: RadioApp
+    settings:
+      base:
+        PRODUCT_NAME: "RTL Radio"
+        PRODUCT_BUNDLE_IDENTIFIER: lt.rtltv.radioremote
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "RTL Radio"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "RTL Radio finds your Mac with the radio receiver on the home network."
+        INFOPLIST_FILE: RadioApp/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
