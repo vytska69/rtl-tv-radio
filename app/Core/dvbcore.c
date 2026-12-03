@@ -18,6 +18,8 @@
 #include <math.h>
 #include <time.h>
 #include "rtl-sdr.h"
+int rtlsdr_tuner_reg(rtlsdr_dev_t *dev, int reg, int val, int mask);
+int rtlsdr_set_lna_mix(rtlsdr_dev_t *dev, int lna, int mix);
 #ifdef _WIN32
 #include <windows.h>
 #define timegm _mkgmtime
@@ -146,6 +148,9 @@ struct dvb_ctx {
 	int nev, evcap;
 	unsigned epg_ver, epg_sections;
 	int64_t tdt;
+	int user_gain;
+	int def0a;          /* tuner reg 0x0a after init (filter calibration) */
+	dvb_tuning tun;
 };
 
 static int64_t now_s(void) { return (int64_t)time(NULL); }
@@ -887,10 +892,12 @@ dvb_ctx *dvb_open(int index, int gain, int bias, char *err, size_t errlen)
 	memset(c->last_cc, 0xff, sizeof c->last_cc);
 
 	if (bias) rtlsdr_set_bias_tee(c->dev, 1);
+	c->user_gain = gain;
 	apply_gain(c, gain);
 	demod_init(c);
 	rtlsdr_set_tuner_bandwidth(c->dev, 8000000);
 	c->cur_bw = 8000000;
+	c->def0a = rtlsdr_tuner_reg(c->dev, 0x0a, -1, 0);
 	rtlsdr_reset_buffer(c->dev);
 	c->running = 1;
 	if (pthread_create(&c->thr, NULL, rx_main, c) != 0) {
@@ -942,6 +949,8 @@ static void apply_gain(dvb_ctx *c, int gain)
 void dvb_set_gain(dvb_ctx *c, int gain)
 {
 	pthread_mutex_lock(&c->usb_lk);
+	c->user_gain = gain;
+	if (c->tun.valid) { pthread_mutex_unlock(&c->usb_lk); return; }   /* boost profile owns the gain */
 	apply_gain(c, gain);
 	rtlsdr_set_i2c_repeater(c->dev, 0);
 	pthread_mutex_unlock(&c->usb_lk);
@@ -970,9 +979,11 @@ static int fsm(dvb_ctx *c)
 	return st;
 }
 
+static void tun_apply_locked(dvb_ctx *c);
+
 int dvb_tune(dvb_ctx *c, uint32_t freq, uint32_t bw, int timeout_ms)
 {
-	return dvb_tune_offset(c, freq, bw, 0, timeout_ms);
+	return dvb_tune_offset(c, freq, bw, c->tun.valid ? c->tun.lo : 0, timeout_ms);
 }
 
 /* tuner LO moved by lo_off Hz; the demodulator IF follows (LO is above RF, so IF = 4.57 MHz + lo_off) */
@@ -991,6 +1002,7 @@ int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int 
 	int r = rtlsdr_set_center_freq(c->dev, (uint32_t)((int64_t)freq + lo_off));
 	rtlsdr_set_i2c_repeater(c->dev, 0);
 	demod_set_frontend(c, bw, lo_off);
+	if (c->tun.valid) tun_apply_locked(c);   /* tuning resets image rejection etc. */
 	pthread_mutex_unlock(&c->usb_lk);
 	c->cur_freq = freq;
 
@@ -1010,7 +1022,220 @@ int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int 
 	return locked;
 }
 
-int rtlsdr_tuner_reg(rtlsdr_dev_t *dev, int reg, int val, int mask);
+/* ---- signal boost ---- */
+
+typedef struct { const char *name; int kind; int reg, a, b; int vals[24]; int n; } bknob_t;
+enum { BK_LNA, BK_MIX, BK_TUNER, BK_DEMOD, BK_LO };
+/* tuner: reg, mask, shift;  demod: addr, msb, lsb.  Order = order of the fields in dvb_tuning after 'valid'. */
+static const bknob_t bknobs[DVB_TUNING_NKNOBS] = {
+	{"lna", BK_LNA, 0, 0, 0, {15, 14, 13, 12, 11, 10, 9, 8, 7, 6}, 10},
+	{"mix", BK_MIX, 0, 0, 0, {15, 14, 13, 12, 11, 10, 9, 8, 7, 6}, 10},
+	{"vga", BK_TUNER, 0x0c, 0x0f, 0, {5, 6, 7, 8, 9, 10, 11, 12}, 8},
+	{"lo", BK_LO, 0, 0, 0, {-300000, -200000, -100000, 0, 100000, 200000, 300000}, 7},
+	{"lpf", BK_TUNER, 0x0b, 0xe0, 5, {0, 1, 2}, 3},
+	{"filtcal", BK_TUNER, 0x0a, 0x0f, 0, {0, 2, 4, 6, 8, 10, 12, 15}, 8},
+	{"hpf", BK_TUNER, 0x0b, 0x0f, 0, {6, 8, 10, 11, 12, 13, 15}, 7},
+	{"filtgain", BK_TUNER, 0x0a, 0x10, 4, {0, 1}, 2},
+	{"imrph", BK_TUNER, 0x08, 0x3f, 0, {0, 4, 8, 12, 16, 24, 32, 36, 40, 44, 48, 56}, 12},
+	{"imrgn", BK_TUNER, 0x09, 0x3f, 0, {0, 4, 8, 12, 16, 24, 32, 36, 40, 44, 48, 56}, 12},
+	{"dagc", BK_DEMOD, 0x112, 7, 0, {0x20, 0x30, 0x39, 0x48, 0x58}, 5},
+	{"trkp", BK_DEMOD, 0x16f, 2, 0, {2, 3, 4, 5, 6}, 5},
+	{"trki", BK_DEMOD, 0x170, 5, 3, {4, 5, 6, 7}, 4},
+	{"crthd", BK_DEMOD, 0x176, 7, 6, {0, 1, 2}, 3},
+};
+
+static int *tun_field(dvb_tuning *t, int i) { return &t->lna + i; }
+
+/* apply one knob; usb_lk held */
+static void bk_apply_locked(dvb_ctx *c, int i, int v)
+{
+	const bknob_t *k = &bknobs[i];
+	switch (k->kind) {
+	case BK_LNA: rtlsdr_set_lna_mix(c->dev, v, c->tun.mix); break;
+	case BK_MIX: rtlsdr_set_lna_mix(c->dev, c->tun.lna, v); break;
+	case BK_TUNER: rtlsdr_tuner_reg(c->dev, k->reg, v << k->b, k->a); break;
+	case BK_DEMOD: { field_t f = {(uint16_t)k->reg, (uint8_t)k->a, (uint8_t)k->b}; fwr(c, f, (uint32_t)v); break; }
+	default: break;
+	}
+}
+
+static void tun_apply_locked(dvb_ctx *c)
+{
+	r82xx_vga_code = -1;
+	rtlsdr_set_tuner_gain_mode(c->dev, 1);
+	for (int i = 0; i < DVB_TUNING_NKNOBS; i++) bk_apply_locked(c, i, *tun_field(&c->tun, i));
+	rtlsdr_set_i2c_repeater(c->dev, 0);
+	fwr(c, SOFT_RST, 1);
+	fwr(c, SOFT_RST, 0);
+}
+
+void dvb_set_tuning(dvb_ctx *c, const dvb_tuning *t)
+{
+	pthread_mutex_lock(&c->usb_lk);
+	int was = c->tun.valid;
+	if (t && t->valid) c->tun = *t;
+	else {
+		memset(&c->tun, 0, sizeof c->tun);
+		if (was) {
+			/* back to normal: default filter / IMR / demod values, user gain. The next dvb_tune()
+			   rewrites the tuner PLL/IMR; filter and demod fields are restored here. */
+			dvb_tuning d = {0};
+			d.dagc = 0x39; d.trkp = 4; d.trki = 7; d.crthd = 1;
+			rtlsdr_tuner_reg(c->dev, 0x0b, c->cur_bw > 7000000 ? 0x0b : 0x2a, 0xef);
+			if (c->def0a >= 0) rtlsdr_tuner_reg(c->dev, 0x0a, c->def0a, 0x1f);
+			for (int i = 10; i < DVB_TUNING_NKNOBS; i++) {
+				const bknob_t *k = &bknobs[i];
+				field_t f = {(uint16_t)k->reg, (uint8_t)k->a, (uint8_t)k->b};
+				fwr(c, f, (uint32_t)*tun_field(&d, i));
+			}
+			apply_gain(c, c->user_gain);
+			rtlsdr_set_i2c_repeater(c->dev, 0);
+		}
+	}
+	pthread_mutex_unlock(&c->usb_lk);
+}
+
+typedef struct { double per, ber, cnr, lock; } bmeas_t;
+
+/* measures with its own packet counters (the UI keeps polling dvb_get_signal meanwhile) */
+static bmeas_t bk_measure(dvb_ctx *c, int ms, volatile int *cancel)
+{
+	bmeas_t m = {0};
+	for (int t = 0; t < 2500 && !(cancel && *cancel); t += 100) { if (fsm(c) == 11) break; usleep(100000); }
+	usleep(500000);
+	pthread_mutex_lock(&c->rx_lk);
+	uint64_t t0 = c->pkt_total, e0 = c->pkt_err;
+	pthread_mutex_unlock(&c->rx_lk);
+	int n = 0, nc = 0;
+	for (int t = 0; t < ms && !(cancel && *cancel); t += 250, n++) {
+		usleep(250000);
+		pthread_mutex_lock(&c->usb_lk);
+		int st = (int)frd(c, FSM_STAGE);
+		if (st >= 10) {
+			uint8_t t0r = drd(c, 0x33c);
+			int con = (t0r >> 2) & 3, hie = (t0r >> 4) & 7;
+			static const double cst[3][4] = {
+				{85387325, 85387325, 85387325, 85387325},
+				{86676178, 86676178, 87167949, 87795660},
+				{87659938, 87659938, 87885178, 88241743},
+			};
+			uint16_t raw = (uint16_t)((drd(c, 0x40c) << 8) | drd(c, 0x40d));
+			if (con < 3 && hie < 4 && raw) { m.cnr += (cst[con][hie] / 16777216.0 - log10(raw)) * 10.0; nc++; }
+		}
+		m.ber += (drd(c, 0x34e) << 8) | drd(c, 0x34f);
+		m.lock += st == 11;
+		pthread_mutex_unlock(&c->usb_lk);
+	}
+	pthread_mutex_lock(&c->rx_lk);
+	uint64_t dt = c->pkt_total - t0, de = c->pkt_err - e0;
+	pthread_mutex_unlock(&c->rx_lk);
+	if (n) { m.ber /= n; m.lock /= n; }
+	m.cnr = nc ? m.cnr / nc : 0;
+	m.per = dt ? (double)de / (double)dt : 1.0;
+	if (m.per > 1) m.per = 1;
+	return m;
+}
+
+static int bk_better(bmeas_t a, bmeas_t b)
+{
+	if (a.lock < b.lock - 0.2) return 0;
+	if (a.lock > b.lock + 0.2) return 1;
+	if (a.per < b.per - 0.04) return 1;
+	if (a.per > b.per + 0.04) return 0;
+	if (b.ber > 0 && a.ber < b.ber * 0.85) return 1;
+	if (a.ber > b.ber * 1.15) return 0;
+	return a.cnr > b.cnr + 0.4;
+}
+
+int dvb_boost(dvb_ctx *c, uint32_t freq, uint32_t bw, dvb_tuning *out, volatile int *cancel, dvb_boost_cb cb, void *user)
+{
+	/* start from the normal settings, read back from the tuner */
+	dvb_set_tuning(c, NULL);
+	dvb_tune_offset(c, freq, bw, 0, 3000);
+	dvb_tuning t = {0};
+	pthread_mutex_lock(&c->usb_lk);
+	int r5 = rtlsdr_tuner_reg(c->dev, 0x05, -1, 0), r7 = rtlsdr_tuner_reg(c->dev, 0x07, -1, 0);
+	int r0c = rtlsdr_tuner_reg(c->dev, 0x0c, -1, 0), r0a = rtlsdr_tuner_reg(c->dev, 0x0a, -1, 0), r0b = rtlsdr_tuner_reg(c->dev, 0x0b, -1, 0);
+	t.lna = r5 & 0x0f; t.mix = r7 & 0x0f; t.vga = r0c & 0x0f;
+	if (c->user_gain < 0) { t.lna = 12; t.mix = 10; t.vga = 8; }     /* tuner AGC was on: start from a sane manual point */
+	t.lo = 0; t.lpf = (r0b & 0xe0) >> 5; t.filtcal = r0a & 0x0f; t.hpf = r0b & 0x0f; t.filtgain = (r0a & 0x10) >> 4;
+	t.imrph = 0; t.imrgn = 0;
+	for (int i = 10; i < DVB_TUNING_NKNOBS; i++) {
+		const bknob_t *k = &bknobs[i];
+		field_t f = {(uint16_t)k->reg, (uint8_t)k->a, (uint8_t)k->b};
+		*tun_field(&t, i) = (int)frd(c, f);
+	}
+	pthread_mutex_unlock(&c->usb_lk);
+
+	/* baseline with the normal settings */
+	bmeas_t base = bk_measure(c, 4000, cancel);
+	if (cancel && *cancel) return -1;
+	if (base.cnr <= 0 && base.lock == 0) {
+		/* no OFDM found at all – try a few gain points before giving up */
+		if (cb) cb(user, 100);
+		return -1;
+	}
+
+	t.valid = 1;
+	pthread_mutex_lock(&c->usb_lk);
+	c->tun = t;
+	tun_apply_locked(c);
+	pthread_mutex_unlock(&c->usb_lk);
+	bmeas_t best = bk_measure(c, 4000, cancel);
+	int total = 0, done = 0;
+	for (int i = 0; i < DVB_TUNING_NKNOBS; i++) total += bknobs[i].n;
+
+	for (int i = 0; i < DVB_TUNING_NKNOBS && !(cancel && *cancel); i++) {
+		const bknob_t *k = &bknobs[i];
+		int keep = *tun_field(&c->tun, i);
+		for (int j = 0; j < k->n && !(cancel && *cancel); j++, done++) {
+			if (cb) cb(user, done * 100 / total);
+			int v = k->vals[j];
+			if (v == keep) continue;
+			*tun_field(&c->tun, i) = v;
+			if (k->kind == BK_LO) dvb_tune_offset(c, freq, bw, v, 2500);
+			else {
+				pthread_mutex_lock(&c->usb_lk);
+				bk_apply_locked(c, i, v);
+				rtlsdr_set_i2c_repeater(c->dev, 0);
+				if (k->kind == BK_DEMOD) { fwr(c, SOFT_RST, 1); fwr(c, SOFT_RST, 0); }
+				pthread_mutex_unlock(&c->usb_lk);
+			}
+			bmeas_t m = bk_measure(c, 1500, cancel);
+			if (bk_better(m, best)) {
+				bmeas_t m2 = bk_measure(c, 3000, cancel);
+				if (bk_better(m2, best)) { best = m2; keep = v; }
+			}
+		}
+		*tun_field(&c->tun, i) = keep;
+		if (k->kind == BK_LO) dvb_tune_offset(c, freq, bw, keep, 2500);
+		else {
+			pthread_mutex_lock(&c->usb_lk);
+			bk_apply_locked(c, i, keep);
+			rtlsdr_set_i2c_repeater(c->dev, 0);
+			if (k->kind == BK_DEMOD) { fwr(c, SOFT_RST, 1); fwr(c, SOFT_RST, 0); }
+			pthread_mutex_unlock(&c->usb_lk);
+		}
+	}
+	if (cancel && *cancel) { dvb_set_tuning(c, NULL); dvb_tune(c, freq, bw, 3000); return -1; }
+
+	/* final check against the normal settings */
+	dvb_tuning found = c->tun;
+	dvb_tune_offset(c, freq, bw, found.lo, 3000);
+	bmeas_t fb = bk_measure(c, 5000, cancel);
+	if (cb) cb(user, 100);
+	found.cnr_before = base.cnr; found.per_before = base.per;
+	found.cnr_after = fb.cnr; found.per_after = fb.per;
+	if (bk_better(fb, base)) {
+		if (out) *out = found;
+		return 1;
+	}
+	dvb_set_tuning(c, NULL);
+	dvb_tune(c, freq, bw, 3000);
+	if (out) { *out = found; out->valid = 0; out->cnr_after = base.cnr; out->per_after = base.per; }
+	return 0;
+}
+
 int dvb_tuner_reg(dvb_ctx *c, int reg, int val, int mask)
 {
 	pthread_mutex_lock(&c->usb_lk);

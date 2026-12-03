@@ -97,4 +97,15 @@
     <string name="ok">Gerai</string>
     <string name="weak_mux_name">%1$s MHz – multipleksas (per silpnas signalas, %2$s dB)</string>
     <string name="weak_mux_play">Multipleksas rastas, bet signalas per silpnas: %1$s dB. Reikia apie 20 dB.</string>
+    <string name="boost">Stiprinti signalą</string>
+    <string name="boost_state">Signalo stiprinimas</string>
+    <string name="on">Įjungta</string>
+    <string name="auto_boost">Automatiškai stiprinti silpnus kanalus</string>
+    <string name="boost_auto_start">Signalas silpnas. Stiprinamas signalas, tai užtruks kelias minutes…</string>
+    <string name="boost_start">Stiprinamas signalas, tai užtruks kelias minutes…</string>
+    <string name="boost_progress">Stiprinama: %1$d procentų</string>
+    <string name="boost_done">Signalas sustiprintas: buvo %1$s dB ir %2$d procentų klaidų, dabar %3$s dB ir %4$d procentų klaidų.</string>
+    <string name="boost_none">Geresnių imtuvo nustatymų nerasta. Signalą riboja antena.</string>
+    <string name="boost_impossible">Signalo sustiprinti neįmanoma: šiame dažnyje nėra signalo.</string>
+    <string name="boost_removed">Šio multiplekso signalo stiprinimas pašalintas.</string>
 </resources>

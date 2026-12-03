@@ -38,6 +38,7 @@ public class Settings
     public double ScanStepMhz { get; set; } = 8;
     public int ScanBw { get; set; } = 8;
     public string TunerBand { get; set; } = "uhf";
+    public bool AutoBoost { get; set; } = true;
     public bool PreferUsbDk { get; set; }
 }
 
@@ -187,6 +188,7 @@ public sealed class Engine : INotifyPropertyChanged
     {
         LoadSettings();
         LoadChannels();
+        LoadProfiles();
         LoadEpg();
         OpenDevice();
         signalTimer.Start();
@@ -529,9 +531,136 @@ public sealed class Engine : INotifyPropertyChanged
     // ---- playback ----
     DispatcherTimer? zapTimer;
 
+    // ---- signal boost ----
+    readonly Dictionary<uint, Native.Tuning> profiles = new();   // backend thread
+    public HashSet<uint> BoostedFreqs { get; private set; } = new();
+    readonly HashSet<uint> autoBoostTried = new();
+    readonly IntPtr boostCancel = System.Runtime.InteropServices.Marshal.AllocHGlobal(4);
+    Native.BoostCb? boostCbKeep;
+    bool boosting;
+    public bool Boosting { get => boosting; set => Set(ref boosting, value); }
+    DateTime? weakSince;
+    static string ProfilesPath => Path.Combine(DataDir, "boost.json");
+
+    /// tune with the saved boost profile of this frequency, or normal settings
+    int TuneP(uint freq, uint bw, int timeout)
+    {
+        if (profiles.TryGetValue(freq, out var t)) { t.valid = 1; Native.dvb_set_tuning(ctx, ref t); }
+        else Native.dvb_clear_tuning(ctx, IntPtr.Zero);
+        return Native.dvb_tune(ctx, freq, bw, timeout);
+    }
+
+    void LoadProfiles()
+    {
+        try
+        {
+            var d = JsonSerializer.Deserialize<Dictionary<string, double[]>>(File.ReadAllText(ProfilesPath)) ?? new();
+            foreach (var (k, v) in d)
+            {
+                if (!uint.TryParse(k, out var f) || v.Length < 18) continue;
+                var t = new Native.Tuning
+                {
+                    valid = 1, lna = (int)v[0], mix = (int)v[1], vga = (int)v[2], lo = (int)v[3], lpf = (int)v[4], filtcal = (int)v[5],
+                    hpf = (int)v[6], filtgain = (int)v[7], imrph = (int)v[8], imrgn = (int)v[9], dagc = (int)v[10], trkp = (int)v[11],
+                    trki = (int)v[12], crthd = (int)v[13], cnr_before = v[14], per_before = v[15], cnr_after = v[16], per_after = v[17]
+                };
+                profiles[f] = t;
+            }
+        }
+        catch { }
+        BoostedFreqs = profiles.Keys.ToHashSet();
+    }
+
+    void SaveProfiles(Dictionary<uint, Native.Tuning> p)
+    {
+        var d = p.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv =>
+        {
+            var t = kv.Value;
+            return new double[] { t.lna, t.mix, t.vga, t.lo, t.lpf, t.filtcal, t.hpf, t.filtgain, t.imrph, t.imrgn, t.dagc, t.trkp, t.trki, t.crthd,
+                t.cnr_before, t.per_before, t.cnr_after, t.per_after };
+        });
+        try { File.WriteAllText(ProfilesPath, JsonSerializer.Serialize(d)); } catch { }
+    }
+
+    /// Optimise the receiver for the current multiplex (1–4 minutes); playback pauses meanwhile.
+    public void BoostSignal() => BoostSignal(false);
+    public void BoostSignal(bool automatic)
+    {
+        if (DeviceState != DeviceState.Ready || Boosting || Scanning || Current is not { } cur) return;
+        if (Boosting) return;
+        uint freq = cur.Freq, bw = cur.Bw;
+        autoBoostTried.Add(freq);
+        Boosting = true;
+        Say(automatic ? L10n.T("The signal is weak. Boosting the signal, this takes a few minutes…") : L10n.T("Boosting the signal, this takes a few minutes…"));
+        System.Runtime.InteropServices.Marshal.WriteInt32(boostCancel, 0);
+        int lastQuarter = 0;
+        boostCbKeep = (_, pct) => { if (pct / 25 > lastQuarter && pct < 100) { lastQuarter = pct / 25; UI(() => Say(L10n.F("Boosting: {0} percent", pct))); } };
+        var was = cur;
+        Q(() =>
+        {
+            if (ctx == IntPtr.Zero) return;
+            Native.dvb_select_service(ctx, -1, IntPtr.Zero, IntPtr.Zero);
+            if (player != IntPtr.Zero) { Native.player_destroy(player); player = IntPtr.Zero; }
+            tunedFreq = 0;
+            int r = Native.dvb_boost(ctx, freq, bw, out var t, boostCancel, boostCbKeep!, IntPtr.Zero);
+            if (r == 1) profiles[freq] = t;
+            var snapshot = new Dictionary<uint, Native.Tuning>(profiles);
+            bool cancelled = System.Runtime.InteropServices.Marshal.ReadInt32(boostCancel) != 0;
+            Log($"boost {freq} -> {r}: {t.cnr_before:0.0} dB {t.per_before:P0} -> {t.cnr_after:0.0} dB {t.per_after:P0}");
+            UI(() =>
+            {
+                Boosting = false;
+                BoostedFreqs = snapshot.Keys.ToHashSet();
+                if (r == 1)
+                {
+                    SaveProfiles(snapshot);
+                    Say(L10n.F("Signal boosted: before {0} dB and {0} percent errors, now {0} dB and {0} percent errors.",
+                        t.cnr_before.ToString("0", CultureInfo.InvariantCulture), (int)Math.Round(t.per_before * 100),
+                        t.cnr_after.ToString("0", CultureInfo.InvariantCulture), (int)Math.Round(t.per_after * 100)));
+                }
+                else if (r == 0) Say(L10n.T("No better receiver settings were found. The signal is limited by the antenna."));
+                else if (!cancelled) Say(L10n.T("Signal boost is not possible: no signal on this frequency."));
+                if (CurrentId == was.Id) Play(was);
+            });
+        });
+    }
+
+    public void CancelBoost() => System.Runtime.InteropServices.Marshal.WriteInt32(boostCancel, 1);
+
+    public void ResetBoost()
+    {
+        if (Current is not { } cur) return;
+        Q(() =>
+        {
+            profiles.Remove(cur.Freq);
+            var snapshot = new Dictionary<uint, Native.Tuning>(profiles);
+            tunedFreq = 0;
+            UI(() =>
+            {
+                BoostedFreqs = snapshot.Keys.ToHashSet();
+                SaveProfiles(snapshot);
+                autoBoostTried.Remove(cur.Freq);
+                Say(L10n.T("Signal boost removed for this multiplex."));
+                Play(cur);
+            });
+        });
+    }
+
+    void CheckAutoBoost(SignalInfo s)
+    {
+        if (!S.AutoBoost || Boosting || Scanning || DeviceState != DeviceState.Ready || Current is not { } cur || cur.IsWeakMux
+            || BoostedFreqs.Contains(cur.Freq) || autoBoostTried.Contains(cur.Freq) || s.Freq != cur.Freq
+            || PlayState is not (PlayState.Playing or PlayState.Tuning or PlayState.NoSignal)) { weakSince = null; return; }
+        bool weak = s.HasSignal && (!s.Locked || s.ErrorPercent > 3);
+        if (!weak) { weakSince = null; return; }
+        weakSince ??= DateTime.Now;
+        if ((DateTime.Now - weakSince.Value).TotalSeconds > 10) { weakSince = null; BoostSignal(true); }
+    }
+
     public void Play(Channel ch, bool preview = false)
     {
         if (DeviceState != DeviceState.Ready) return;
+        if (Boosting && CurrentId != ch.Id) CancelBoost();
         if (!preview) PreviewChannel = null;
         CurrentId = ch.Id;
         if (!preview) { S.LastChannel = ch.Id; SaveSettings(); }
@@ -562,7 +691,7 @@ public sealed class Engine : INotifyPropertyChanged
 
         if (ch.IsWeakMux)
         {
-            Native.dvb_tune(ctx, ch.Freq, ch.Bw, 4000);
+            TuneP(ch.Freq, ch.Bw, 4000);
             tunedFreq = ch.Freq; tunedBw = ch.Bw;
             List<Channel> svcs = new();
             for (int k = 0; k < 6; k++)   // about 30 s
@@ -585,6 +714,8 @@ public sealed class Engine : INotifyPropertyChanged
                     PlayState = PlayState.NoSignal;
                     Say(has ? L10n.F("Multiplex found, but the signal is too weak: {0} dB. About 20 dB is needed.", cnr.ToString("0", CultureInfo.InvariantCulture)) : L10n.T("No signal"));
                     if (i >= 0) { Channels[i] = Channel.WeakMux(ch.Freq, ch.Bw, cnr); SaveChannels(); }
+                    // try to boost a weak multiplex once, then read its channels again
+                    if (has && S.AutoBoost && !BoostedFreqs.Contains(ch.Freq) && !autoBoostTried.Contains(ch.Freq)) BoostSignal(true);
                 }
                 else if (i >= 0)
                 {
@@ -600,13 +731,13 @@ public sealed class Engine : INotifyPropertyChanged
         if (ch.Scrambled)
         {
             UI(() => { if (CurrentId == ch.Id) PlayState = PlayState.Scrambled; });
-            if (tunedFreq != ch.Freq) { Native.dvb_tune(ctx, ch.Freq, ch.Bw, 3000); tunedFreq = ch.Freq; tunedBw = ch.Bw; }
+            if (tunedFreq != ch.Freq) { TuneP(ch.Freq, ch.Bw, 3000); tunedFreq = ch.Freq; tunedBw = ch.Bw; }
             return;
         }
         bool locked = true;
         if (tunedFreq != ch.Freq || tunedBw != ch.Bw)
         {
-            locked = Native.dvb_tune(ctx, ch.Freq, ch.Bw, 3000) == 1;
+            locked = TuneP(ch.Freq, ch.Bw, 3000) == 1;
             tunedFreq = ch.Freq;
             tunedBw = ch.Bw;
         }
@@ -729,7 +860,7 @@ public sealed class Engine : INotifyPropertyChanged
                     if (unlockedPolls % 10 == 9) Native.dvb_restart_acquisition(ctx);
                 }
                 else unlockedPolls = 0;
-                UI(() => Signal = info);
+                UI(() => { Signal = info; CheckAutoBoost(info); });
             }
             finally { UI(() => pollPending = false); }
         });
@@ -885,7 +1016,7 @@ public sealed class Engine : INotifyPropertyChanged
             {
                 int k = i;
                 UI(() => EpgProgress = L10n.F("Updating guide… {0} of {0}", k + 1, muxes.Count));
-                if (Native.dvb_tune(ctx, muxes[i].Key, muxes[i].Bw, 3000) != 1) continue;
+                if (TuneP(muxes[i].Key, muxes[i].Bw, 3000) != 1) continue;
                 uint last = Native.dvb_epg_sections(ctx);
                 double stable = 0, total = 0;
                 while (total < 40 && stable < 5 && !cancel)
@@ -961,7 +1092,7 @@ public sealed class Engine : INotifyPropertyChanged
                 double prog = (double)i / Math.Max(plan.Count, 1);
                 UI(() => ScanProgress = prog);
                 scanned.Add(st.Freq);
-                bool locked = Native.dvb_tune(ctx, st.Freq, st.Bw, 2000) == 1;
+                bool locked = TuneP(st.Freq, st.Bw, 2000) == 1;
                 List<Channel> svcs = new();
                 if (locked) { Native.dvb_wait_services(ctx, 20000); svcs = Services(st.Freq, st.Bw); }
                 Native.dvb_get_signal(ctx, out var s);
@@ -1052,7 +1183,7 @@ public sealed class Engine : INotifyPropertyChanged
         Q(() =>
         {
             if (g != gen || ctx == IntPtr.Zero) return;
-            bool locked = Native.dvb_tune(ctx, st.Freq, st.Bw, timeout) == 1;
+            bool locked = TuneP(st.Freq, st.Bw, timeout) == 1;
             tunedFreq = st.Freq; tunedBw = st.Bw;
             TunerProbe(st, locked, g);
         });
@@ -1078,7 +1209,7 @@ public sealed class Engine : INotifyPropertyChanged
                 int idx = i;
                 UI(() => { if (g == gen) TunerIndex = idx; });
                 var st = plan[i];
-                bool locked = Native.dvb_tune(ctx, st.Freq, st.Bw, 1500) == 1;
+                bool locked = TuneP(st.Freq, st.Bw, 1500) == 1;
                 tunedFreq = st.Freq; tunedBw = st.Bw;
                 Native.dvb_get_signal(ctx, out var s);
                 if (locked || s.has_signal != 0) { TunerProbe(st, locked, g); return; }

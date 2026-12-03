@@ -56,6 +56,7 @@ struct ReceiverSettings: View {
     @EnvironmentObject var engine: TVEngine
     @AppStorage("deviceIndex") private var deviceIndex = 0
     @AppStorage("gainAuto") private var gainAuto = true
+    @AppStorage("autoBoost") private var autoBoost = true
     @AppStorage("gainDB") private var gainDB = 40.2
     @AppStorage("biasTee") private var biasTee = false
 
@@ -72,6 +73,7 @@ struct ReceiverSettings: View {
                 Button(tr("Refresh")) { engine.refreshDevices() }
                 Button(tr("Reconnect")) { engine.openDevice() }
             }
+            Toggle(tr("Boost weak channels automatically"), isOn: $autoBoost)
             Toggle(tr("Automatic gain"), isOn: $gainAuto)
                 .onChange(of: gainAuto) { _, _ in engine.applyGain() }
             HStack {

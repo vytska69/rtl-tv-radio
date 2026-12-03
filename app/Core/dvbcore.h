@@ -75,6 +75,23 @@ void dvb_set_lna_mix(dvb_ctx *c, int lna, int mix);
 int dvb_tune(dvb_ctx *c, uint32_t freq_hz, uint32_t bw_hz, int timeout_ms);
 void dvb_get_signal(dvb_ctx *c, dvb_signal *s);
 /* re-run demod acquisition without retuning (after losing lock) */
+/* ---- signal boost ----
+ * Per-multiplex receiver settings found by dvb_boost(): tuner gain stages, image rejection trim, LO offset
+ * (moves the signal inside the IF filter / away from spurs), IF filter shape and demodulator loops.
+ * It cannot add signal; it removes what the receiver itself adds (overload, image, spurs, neighbours). */
+typedef struct {
+	int valid;
+	int lna, mix, vga, lo, lpf, filtcal, hpf, filtgain, imrph, imrgn, dagc, trkp, trki, crthd;
+	double cnr_before, per_before, cnr_after, per_after;
+} dvb_tuning;
+#define DVB_TUNING_NKNOBS 14
+/* settings used by the following dvb_tune() calls; NULL or !valid = normal settings (user gain) */
+void dvb_set_tuning(dvb_ctx *c, const dvb_tuning *t);
+typedef void (*dvb_boost_cb)(void *user, int percent);
+/* optimise the receiver for freq/bw (takes 1–4 minutes). Returns 1 = improved (out valid),
+   0 = nothing better found, -1 = cancelled / no signal. Leaves the result applied when improved. */
+int dvb_boost(dvb_ctx *c, uint32_t freq, uint32_t bw, dvb_tuning *out, volatile int *cancel, dvb_boost_cb cb, void *user);
+
 /* experimental (signal lab): LO offset tuning, raw tuner/demodulator register access */
 int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int timeout_ms);
 int dvb_tuner_reg(dvb_ctx *c, int reg, int val, int mask);       /* val < 0: read */

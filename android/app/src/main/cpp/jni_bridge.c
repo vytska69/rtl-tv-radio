@@ -71,6 +71,52 @@ JNIEXPORT jboolean JNICALL FN(alive)(JNIEnv *env, jclass cls, jlong c) { (void)e
 JNIEXPORT void JNICALL FN(setGain)(JNIEnv *env, jclass cls, jlong c, jint g) { (void)env; (void)cls; dvb_set_gain(CTX(c), g); }
 JNIEXPORT void JNICALL FN(setBias)(JNIEnv *env, jclass cls, jlong c, jboolean on) { (void)env; (void)cls; dvb_set_bias_tee(CTX(c), on ? 1 : 0); }
 JNIEXPORT jboolean JNICALL FN(tune)(JNIEnv *env, jclass cls, jlong c, jint f, jint bw, jint t) { (void)env; (void)cls; return dvb_tune(CTX(c), (uint32_t)f, (uint32_t)bw, t) == 1; }
+/* ---- signal boost: profile = double[18] (14 knobs as in dvb_tuning, then cnr/per before, cnr/per after) ---- */
+static void arr_to_tuning(JNIEnv *env, jdoubleArray a, dvb_tuning *t)
+{
+	memset(t, 0, sizeof *t);
+	jdouble v[18];
+	(*env)->GetDoubleArrayRegion(env, a, 0, 18, v);
+	int *p = &t->lna;
+	for (int i = 0; i < 14; i++) p[i] = (int)v[i];
+	t->cnr_before = v[14]; t->per_before = v[15]; t->cnr_after = v[16]; t->per_after = v[17];
+	t->valid = 1;
+}
+static void tuning_to_arr(JNIEnv *env, const dvb_tuning *t, jdoubleArray a)
+{
+	jdouble v[18];
+	const int *p = &t->lna;
+	for (int i = 0; i < 14; i++) v[i] = p[i];
+	v[14] = t->cnr_before; v[15] = t->per_before; v[16] = t->cnr_after; v[17] = t->per_after;
+	(*env)->SetDoubleArrayRegion(env, a, 0, 18, v);
+}
+JNIEXPORT void JNICALL FN(setTuning)(JNIEnv *env, jclass cls, jlong c, jdoubleArray a)
+{
+	(void)cls;
+	if (!a) { dvb_set_tuning(CTX(c), NULL); return; }
+	dvb_tuning t; arr_to_tuning(env, a, &t); dvb_set_tuning(CTX(c), &t);
+}
+static volatile int g_boost_cancel;
+typedef struct { JNIEnv *env; jobject cb; jmethodID m; } bcb_t;
+static void boost_cb(void *user, int pct)
+{
+	bcb_t *b = user;
+	if (b->cb) (*b->env)->CallVoidMethod(b->env, b->cb, b->m, pct);
+}
+JNIEXPORT jint JNICALL FN(boost)(JNIEnv *env, jclass cls, jlong c, jint f, jint bw, jdoubleArray out, jobject cb)
+{
+	(void)cls;
+	g_boost_cancel = 0;
+	bcb_t b = {env, cb, NULL};
+	if (cb) b.m = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, cb), "on", "(I)V");
+	dvb_tuning t;
+	memset(&t, 0, sizeof t);
+	int r = dvb_boost(CTX(c), (uint32_t)f, (uint32_t)bw, &t, &g_boost_cancel, boost_cb, &b);
+	if (out) tuning_to_arr(env, &t, out);
+	return r;
+}
+JNIEXPORT void JNICALL FN(cancelBoost)(JNIEnv *env, jclass cls) { (void)env; (void)cls; g_boost_cancel = 1; }
+
 JNIEXPORT void JNICALL FN(restartAcquisition)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; dvb_restart_acquisition(CTX(c)); }
 JNIEXPORT jint JNICALL FN(waitServices)(JNIEnv *env, jclass cls, jlong c, jint ms) { (void)env; (void)cls; return dvb_wait_services(CTX(c), ms); }
 

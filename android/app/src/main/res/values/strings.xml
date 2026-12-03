@@ -97,4 +97,15 @@
     <string name="ok">OK</string>
     <string name="weak_mux_name">%1$s MHz – multiplex (signal too weak, %2$s dB)</string>
     <string name="weak_mux_play">Multiplex found, but the signal is too weak: %1$s dB. About 20 dB is needed.</string>
+    <string name="boost">Boost signal</string>
+    <string name="boost_state">Signal boost</string>
+    <string name="on">On</string>
+    <string name="auto_boost">Boost weak channels automatically</string>
+    <string name="boost_auto_start">The signal is weak. Boosting the signal, this takes a few minutes…</string>
+    <string name="boost_start">Boosting the signal, this takes a few minutes…</string>
+    <string name="boost_progress">Boosting: %1$d percent</string>
+    <string name="boost_done">Signal boosted: before %1$s dB and %2$d percent errors, now %3$s dB and %4$d percent errors.</string>
+    <string name="boost_none">No better receiver settings were found. The signal is limited by the antenna.</string>
+    <string name="boost_impossible">Signal boost is not possible: no signal on this frequency.</string>
+    <string name="boost_removed">Signal boost removed for this multiplex.</string>
 </resources>

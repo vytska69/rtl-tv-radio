@@ -72,6 +72,19 @@ internal static unsafe class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void dvb_set_gain(IntPtr c, int gain);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void dvb_set_bias_tee(IntPtr c, int on);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvb_tune(IntPtr c, uint freq, uint bw, int timeoutMs);
+
+    /// per-multiplex receiver settings found by dvb_boost (layout = dvb_tuning in dvbcore.h)
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Tuning
+    {
+        public int valid, lna, mix, vga, lo, lpf, filtcal, hpf, filtgain, imrph, imrgn, dagc, trkp, trki, crthd;
+        public double cnr_before, per_before, cnr_after, per_after;
+    }
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate void BoostCb(IntPtr user, int percent);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void dvb_set_tuning(IntPtr c, ref Tuning t);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "dvb_set_tuning")] public static extern void dvb_clear_tuning(IntPtr c, IntPtr zero);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvb_boost(IntPtr c, uint freq, uint bw, out Tuning t, IntPtr cancel, BoostCb cb, IntPtr user);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void dvb_get_signal(IntPtr c, out Signal s);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void dvb_restart_acquisition(IntPtr c);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvb_wait_services(IntPtr c, int timeoutMs);

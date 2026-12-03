@@ -161,6 +161,7 @@ struct InfoView: View {
                 let s = engine.signal
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                     row(tr("Frequency"), "\(ch.mhz) MHz, \(ch.bw / 1_000_000) MHz")
+                    row(tr("Signal boost"), engine.boostedFreqs.contains(ch.freq) ? tr("On") : tr("Off"))
                     row(tr("Quality"), s.hasSignal ? String(format: "%.1f dB", s.cnr) : "–")
                     row(tr("Errors"), "\(s.errorPercent) %")
                     row(tr("Strength"), "\(s.strength) %")

@@ -60,6 +60,11 @@ final class Backend: @unchecked Sendable {
     var gen: Int { genLock.lock(); defer { genLock.unlock() }; return _gen }
     func bump() -> Int { genLock.lock(); defer { genLock.unlock() }; _gen += 1; return _gen }
     var unlockedPolls = 0
+    /// cancel flag read by the C boost loop
+    let boostCancel = UnsafeMutablePointer<Int32>.allocate(capacity: 1)
+    /// per-frequency boost profiles (backend copy)
+    var profiles: [UInt32: dvb_tuning] = [:]
+    init() { boostCancel.pointee = 0 }
 }
 
 enum DeviceState: Equatable {
@@ -122,6 +127,12 @@ final class TVEngine: ObservableObject {
     @Published var tunerIndex = 0
     @Published var tunerSeeking = false
     var tunerSpeak = false
+    @Published var boosting = false
+    @Published var boostProgress = 0
+    /// frequencies that have a saved boost profile
+    @Published var boostedFreqs: Set<UInt32> = []
+    private var autoBoostTried: Set<UInt32> = []
+    private var weakSince: Date?
     @Published var showScan = false
     @Published var showInfo = false
 
@@ -173,6 +184,7 @@ final class TVEngine: ObservableObject {
         defaults.string(forKey: "audioLanguage") ?? (L10n.isLithuanian ? "lit" : "eng")
     }
     var announce: Bool { defaults.object(forKey: "announce") as? Bool ?? true }
+    var autoBoost: Bool { defaults.object(forKey: "autoBoost") as? Bool ?? true }
     var startLast: Bool { defaults.object(forKey: "startLast") as? Bool ?? true }
     var recordingsFolder: URL {
         if let p = defaults.string(forKey: "recordingsPath"), !p.isEmpty { return URL(fileURLWithPath: p) }
@@ -194,6 +206,7 @@ final class TVEngine: ObservableObject {
         guard !started else { return }
         started = true
         loadChannels()
+        loadProfiles()
         loadEPG()
         openDevice()
         signalTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.pollSignal() }
@@ -334,6 +347,7 @@ final class TVEngine: ObservableObject {
     func play(_ ch: Channel, preview: Bool = false) {
         dlog("play \(ch.name) state=\(deviceState)")
         guard deviceState == .ready else { return }
+        if boosting && currentID != ch.id { be.boostCancel.pointee = 1 }
         if !preview { previewChannel = nil }
         currentID = ch.id
         if !preview { defaults.set(ch.id, forKey: "lastChannel") }
@@ -352,6 +366,122 @@ final class TVEngine: ObservableObject {
         be.q.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
+    /// tune with the saved boost profile for this frequency (or normal settings)
+    private func tuneP(_ c: OpaquePointer, _ freq: UInt32, _ bw: UInt32, _ timeout: Int32) -> Int32 {
+        if var t = be.profiles[freq] { t.valid = 1; dvb_set_tuning(c, &t) } else { dvb_set_tuning(c, nil) }
+        return dvb_tune(c, freq, bw, timeout)
+    }
+
+    // MARK: - Signal boost
+
+    private var profilesURL: URL { supportDir.appendingPathComponent("boost.json") }
+
+    private func loadProfiles() {
+        guard let d = try? Data(contentsOf: profilesURL),
+              let dict = try? JSONDecoder().decode([String: [Double]].self, from: d) else { return }
+        var p: [UInt32: dvb_tuning] = [:]
+        for (k, v) in dict {
+            guard let f = UInt32(k), v.count >= 18 else { continue }
+            var t = dvb_tuning()
+            withUnsafeMutablePointer(to: &t.lna) { ptr in
+                for i in 0..<14 { ptr[i] = Int32(v[i]) }
+            }
+            t.cnr_before = v[14]; t.per_before = v[15]; t.cnr_after = v[16]; t.per_after = v[17]
+            t.valid = 1
+            p[f] = t
+        }
+        be.q.async { self.be.profiles = p }
+        boostedFreqs = Set(p.keys)
+    }
+
+    private func saveProfiles(_ p: [UInt32: dvb_tuning]) {
+        var dict: [String: [Double]] = [:]
+        for (f, t0) in p {
+            var t = t0
+            var v: [Double] = withUnsafeMutablePointer(to: &t.lna) { ptr in (0..<14).map { Double(ptr[$0]) } }
+            v += [t.cnr_before, t.per_before, t.cnr_after, t.per_after]
+            dict[String(f)] = v
+        }
+        if let d = try? JSONEncoder().encode(dict) { try? d.write(to: profilesURL) }
+    }
+
+    /// Optimise the receiver for the current multiplex (1–4 minutes). Playback pauses meanwhile.
+    func boostSignal(automatic: Bool = false) {
+        guard deviceState == .ready, !boosting, !scanning, let cur = current else { return }
+        let freq = cur.freq, bw = cur.bw
+        autoBoostTried.insert(freq)
+        boosting = true
+        boostProgress = 0
+        say(automatic ? tr("The signal is weak. Boosting the signal, this takes a few minutes…")
+                      : tr("Boosting the signal, this takes a few minutes…"))
+        be.boostCancel.pointee = 0
+        let wasPlaying = cur
+        be.q.async {
+            guard let c = self.be.ctx else { return }
+            dvb_select_service(c, -1, nil, nil)
+            if let p = self.be.player { player_destroy(p); self.be.player = nil }
+            self.be.tunedFreq = 0
+            var t = dvb_tuning()
+            let me = Unmanaged.passUnretained(self).toOpaque()
+            let r = dvb_boost(c, freq, bw, &t, self.be.boostCancel, { user, pct in
+                guard let user else { return }
+                let e = Unmanaged<TVEngine>.fromOpaque(user).takeUnretainedValue()
+                DispatchQueue.main.async {
+                    let old = e.boostProgress
+                    e.boostProgress = Int(pct)
+                    if Int(pct) / 25 > old / 25 && pct < 100 { e.say(trf("Boosting: %d percent", Int(pct))) }
+                }
+            }, me)
+            if r == 1 { self.be.profiles[freq] = t }
+            let profiles = self.be.profiles
+            DispatchQueue.main.async {
+                self.boosting = false
+                self.boostedFreqs = Set(profiles.keys)
+                if r == 1 {
+                    self.saveProfiles(profiles)
+                    self.say(trf("Signal boosted: before %@ dB and %d percent errors, now %@ dB and %d percent errors.",
+                                 String(format: "%.0f", t.cnr_before), Int((t.per_before * 100).rounded()),
+                                 String(format: "%.0f", t.cnr_after), Int((t.per_after * 100).rounded())))
+                } else if r == 0 {
+                    self.say(tr("No better receiver settings were found. The signal is limited by the antenna."))
+                } else if self.be.boostCancel.pointee == 0 {
+                    self.say(tr("Signal boost is not possible: no signal on this frequency."))
+                }
+                // resume what was playing (unless the user switched meanwhile)
+                if self.currentID == wasPlaying.id { self.play(wasPlaying) }
+            }
+        }
+    }
+
+    func cancelBoost() { be.boostCancel.pointee = 1 }
+
+    func resetBoost() {
+        guard let cur = current else { return }
+        be.q.async {
+            self.be.profiles[cur.freq] = nil
+            let p = self.be.profiles
+            DispatchQueue.main.async {
+                self.boostedFreqs = Set(p.keys)
+                self.saveProfiles(p)
+                self.autoBoostTried.remove(cur.freq)
+                self.say(tr("Signal boost removed for this multiplex."))
+                self.be.q.async { self.be.tunedFreq = 0 }
+                self.play(cur)
+            }
+        }
+    }
+
+    /// automatic boost: weak (errors or no lock) for 10 s while watching, no profile yet, not tried this session
+    private func checkAutoBoost(_ s: SignalInfo) {
+        guard autoBoost, !boosting, !scanning, deviceState == .ready, let cur = current, !cur.isWeakMux,
+              playState == .playing || playState == .tuning || playState == .noSignal,
+              !boostedFreqs.contains(cur.freq), !autoBoostTried.contains(cur.freq), s.freq == cur.freq else { weakSince = nil; return }
+        let weak = s.hasSignal && (!s.locked || s.errorPercent > 3)
+        if !weak { weakSince = nil; return }
+        if weakSince == nil { weakSince = Date() }
+        if Date().timeIntervalSince(weakSince!) > 10 { weakSince = nil; boostSignal(automatic: true) }
+    }
+
     private func startChannel(_ ch: Channel) {
         dlog("startChannel \(ch.name) tuned=\(be.tunedFreq)")
         guard let c = be.ctx else { return }
@@ -360,7 +490,7 @@ final class TVEngine: ObservableObject {
         sink.clear()
 
         if ch.isWeakMux {
-            _ = dvb_tune(c, ch.freq, ch.bw, 4000)
+            _ = self.tuneP(c, ch.freq, ch.bw, 4000)
             be.tunedFreq = ch.freq
             be.tunedBW = ch.bw
             var services: [Channel] = []
@@ -383,6 +513,11 @@ final class TVEngine: ObservableObject {
                         self.channels[i] = TVEngine.weakMux(freq: ch.freq, bw: ch.bw, cnr: cnr)
                         self.saveChannels()
                     }
+                    // try to boost a weak multiplex once, then read its channels again
+                    if has && self.autoBoost && !self.boostedFreqs.contains(ch.freq) && !self.autoBoostTried.contains(ch.freq) {
+                        self.currentID = TVEngine.weakMux(freq: ch.freq, bw: ch.bw, cnr: cnr).id
+                        self.boostSignal(automatic: true)
+                    }
                 } else if let i = self.channels.firstIndex(where: { $0.id == ch.id }) {
                     // the signal improved: replace the placeholder with the real channels
                     self.channels.remove(at: i)
@@ -397,12 +532,12 @@ final class TVEngine: ObservableObject {
 
         if ch.scrambled {
             DispatchQueue.main.async { if self.currentID == ch.id { self.playState = .scrambled } }
-            if be.tunedFreq != ch.freq { _ = dvb_tune(c, ch.freq, ch.bw, 3000); be.tunedFreq = ch.freq; be.tunedBW = ch.bw }
+            if be.tunedFreq != ch.freq { _ = self.tuneP(c, ch.freq, ch.bw, 3000); be.tunedFreq = ch.freq; be.tunedBW = ch.bw }
             return
         }
         var locked = true
         if be.tunedFreq != ch.freq || be.tunedBW != ch.bw {
-            locked = dvb_tune(c, ch.freq, ch.bw, 3000) == 1
+            locked = self.tuneP(c, ch.freq, ch.bw, 3000) == 1
             be.tunedFreq = ch.freq
             be.tunedBW = ch.bw
         }
@@ -561,7 +696,7 @@ final class TVEngine: ObservableObject {
                 self.be.unlockedPolls = 0
             }
             dlog("signal locked=\(info.locked) cnr=\(String(format: "%.1f", info.cnr)) per=\(info.errorPercent)")
-            DispatchQueue.main.async { self.signal = info }
+            DispatchQueue.main.async { self.signal = info; self.checkAutoBoost(info) }
         }
     }
 
@@ -726,7 +861,7 @@ final class TVEngine: ObservableObject {
             for (i, m) in muxes.enumerated() {
                 if self.be.cancelScan { break }
                 DispatchQueue.main.async { self.epgGrabProgress = (i + 1, muxes.count) }
-                if dvb_tune(c, m.0, m.1, 3000) == 1 {
+                if self.tuneP(c, m.0, m.1, 3000) == 1 {
                     var last = dvb_epg_sections(c), stable = 0.0, total = 0.0
                     while total < 40, stable < 5, !self.be.cancelScan {
                         usleep(500_000)
@@ -776,7 +911,7 @@ final class TVEngine: ObservableObject {
                 let mhz = String(format: "%.1f", Double(st.freq) / 1e6)
                 DispatchQueue.main.async { self.scanProgress = Double(i) / Double(max(plan.count, 1)) }
                 scannedFreqs.insert(st.freq)
-                let locked = dvb_tune(c, st.freq, st.bw, 2000) == 1
+                let locked = self.tuneP(c, st.freq, st.bw, 2000) == 1
                 if !locked {
                     var s = dvb_signal()
                     dvb_get_signal(c, &s)
@@ -926,7 +1061,7 @@ final class TVEngine: ObservableObject {
         tunerBegin()
         be.q.async {
             guard gen == self.be.gen, let c = self.be.ctx else { return }
-            let locked = dvb_tune(c, st.freq, st.bw, 2500) == 1
+            let locked = self.tuneP(c, st.freq, st.bw, 2500) == 1
             self.be.tunedFreq = st.freq
             self.be.tunedBW = st.bw
             self.tunerProbe(c, st: st, locked: locked, gen: gen)
@@ -951,7 +1086,7 @@ final class TVEngine: ObservableObject {
                 let idx = i
                 DispatchQueue.main.async { if gen == self.be.gen { self.tunerIndex = idx } }
                 let st = plan[i]
-                let locked = dvb_tune(c, st.freq, st.bw, 1500) == 1
+                let locked = self.tuneP(c, st.freq, st.bw, 1500) == 1
                 self.be.tunedFreq = st.freq
                 self.be.tunedBW = st.bw
                 var s = dvb_signal()
@@ -978,7 +1113,7 @@ final class TVEngine: ObservableObject {
         tunerBegin()
         be.q.async {
             guard gen == self.be.gen, let c = self.be.ctx else { return }
-            let locked = dvb_tune(c, st.freq, st.bw, 3000) == 1
+            let locked = self.tuneP(c, st.freq, st.bw, 3000) == 1
             self.be.tunedFreq = st.freq
             self.be.tunedBW = st.bw
             self.tunerProbe(c, st: st, locked: locked, gen: gen)
@@ -1063,7 +1198,7 @@ final class TVEngine: ObservableObject {
             dvb_select_service(c, -1, nil, nil)
             if let p = self.be.player { player_destroy(p); self.be.player = nil }
             self.sink.clear()
-            let locked = dvb_tune(c, f, bw, 3000) == 1
+            let locked = self.tuneP(c, f, bw, 3000) == 1
             self.be.tunedFreq = f
             self.be.tunedBW = bw
             DispatchQueue.main.async {

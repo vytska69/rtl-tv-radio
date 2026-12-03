@@ -395,6 +395,7 @@ public sealed class SettingsWindow : Window
         p.Children.Add(Ui.Label(L10n.T("Send this report so support for your receiver can be added."), 11));
         var gain = new Slider { Minimum = 0, Maximum = 49.6, Value = e.S.GainDb, SmallChange = 1, LargeChange = 5, Width = 260, IsEnabled = !e.S.GainAuto };
         var gainText = new TextBlock { Text = $"{e.S.GainDb:0.0} dB", Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        p.Children.Add(Ui.Check(L10n.T("Boost weak channels automatically"), e.S.AutoBoost, v => { e.S.AutoBoost = v; e.SaveSettings(); }));
         p.Children.Add(Ui.Check(L10n.T("Automatic gain"), e.S.GainAuto, v => { e.S.GainAuto = v; gain.IsEnabled = !v; e.ApplyGain(); }));
         gain.ValueChanged += (_, a) => { e.S.GainDb = Math.Round(a.NewValue, 1); gainText.Text = $"{e.S.GainDb:0.0} dB"; e.ApplyGain(); };
         AutomationProperties.SetName(gain, L10n.T("Gain"));
@@ -424,6 +425,7 @@ public sealed class InfoWindow : Window
         {
             $"{e.Number(ch)}. {ch.Name}",
             $"{L10n.T("Frequency")}: {ch.Mhz} MHz, {ch.Bw / 1_000_000} MHz",
+            $"{L10n.T("Signal boost")}: {(e.BoostedFreqs.Contains(ch.Freq) ? L10n.T("On") : L10n.T("Off"))}",
             $"{L10n.T("Quality")}: {(s.HasSignal ? s.Cnr.ToString("0.0", CultureInfo.InvariantCulture) + " dB" : "–")}",
             $"{L10n.T("Errors")}: {s.ErrorPercent} %",
             $"{L10n.T("Strength")}: {s.Strength} %",

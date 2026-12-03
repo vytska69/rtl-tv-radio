@@ -47,6 +47,14 @@ struct TVCommands: Commands {
                 .keyboardShortcut("i", modifiers: .command)
                 .disabled(engine.currentID == nil)
             Divider()
+            Button(engine.boosting ? tr("Stop signal boost") : tr("Boost signal")) {
+                if engine.boosting { engine.cancelBoost() } else { engine.boostSignal() }
+            }
+                .keyboardShortcut("b", modifiers: .command)
+                .disabled(engine.currentID == nil)
+            Button(tr("Remove signal boost")) { engine.resetBoost() }
+                .disabled(engine.current.map { !engine.boostedFreqs.contains($0.freq) } ?? true)
+            Divider()
             Button(tr("Scan for channels")) { engine.showScan = true }
                 .keyboardShortcut("k", modifiers: .command)
         }

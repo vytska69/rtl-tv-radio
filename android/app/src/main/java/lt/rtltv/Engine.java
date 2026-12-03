@@ -110,6 +110,7 @@ final class Engine {
         ctx = c;
         prefs = c.getSharedPreferences("rtltv", Context.MODE_PRIVATE);
         loadChannels();
+        loadProfiles();
         loadEpg();
         try { Native.lastError(); android.util.Log.i("rtltv", "native engine loaded"); }
         catch (Throwable t) { android.util.Log.e("rtltv", "native engine failed to load", t); }
@@ -129,6 +130,116 @@ final class Engine {
     boolean bias() { return prefs.getBoolean("bias", false); }
     boolean deinterlace() { return prefs.getBoolean("deinterlace", true); }
     boolean announce() { return prefs.getBoolean("announce", true); }
+    boolean autoBoost() { return prefs.getBoolean("autoBoost", true); }
+
+    // ---------------- signal boost ----------------
+    /** per-frequency receiver profiles (double[18]); worker thread */
+    private final java.util.Map<Integer, double[]> profiles = new java.util.HashMap<>();
+    /** frequencies with a profile (UI thread copy) */
+    java.util.Set<Integer> boostedFreqs = new java.util.HashSet<>();
+    private final java.util.Set<Integer> autoBoostTried = new java.util.HashSet<>();
+    volatile boolean boosting;
+    private long weakSince;
+
+    /** tune with the saved boost profile of this frequency, or normal settings */
+    private boolean tuneP(int freq, int bw, int timeout) {
+        Native.setTuning(dvb, profiles.get(freq));
+        return Native.tune(dvb, freq, bw, timeout);
+    }
+
+    private void loadProfiles() {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(file("boost.json").toPath()), "UTF-8"));
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                org.json.JSONArray a = o.getJSONArray(k);
+                if (a.length() < 18) continue;
+                double[] v = new double[18];
+                for (int i = 0; i < 18; i++) v[i] = a.getDouble(i);
+                profiles.put(Integer.parseInt(k), v);
+            }
+        } catch (Exception ignored) { }
+        boostedFreqs = new java.util.HashSet<>(profiles.keySet());
+    }
+
+    private void saveProfiles(java.util.Map<Integer, double[]> p) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            for (java.util.Map.Entry<Integer, double[]> e : p.entrySet()) {
+                org.json.JSONArray a = new org.json.JSONArray();
+                for (double d : e.getValue()) a.put(d);
+                o.put(String.valueOf(e.getKey()), a);
+            }
+            java.nio.file.Files.write(file("boost.json").toPath(), o.toString().getBytes("UTF-8"));
+        } catch (Exception ignored) { }
+    }
+
+    /** optimise the receiver for the current multiplex (1–4 minutes); playback pauses meanwhile */
+    void boostSignal(boolean automatic) {
+        Channel cur = current();
+        if (deviceState != DeviceState.READY || boosting || scanning || cur == null) return;
+        int freq = cur.freq, bw = cur.bw;
+        autoBoostTried.add(freq);
+        boosting = true;
+        changed();
+        say(str(automatic ? R.string.boost_auto_start : R.string.boost_start), false);
+        stopPlayer();
+        final int[] lastQ = {0};
+        worker.execute(() -> {
+            if (dvb == 0) { boosting = false; return; }
+            Native.stopStream(dvb);
+            tunedFreq = 0;
+            double[] out = new double[18];
+            int r = Native.boost(dvb, freq, bw, out, pct -> {
+                if (pct / 25 > lastQ[0] && pct < 100) { lastQ[0] = pct / 25; ui.post(() -> say(str(R.string.boost_progress, pct), false)); }
+            });
+            if (r == 1) profiles.put(freq, out);
+            java.util.Map<Integer, double[]> snap = new java.util.HashMap<>(profiles);
+            ui.post(() -> {
+                boosting = false;
+                boostedFreqs = new java.util.HashSet<>(snap.keySet());
+                if (r == 1) {
+                    saveProfiles(snap);
+                    say(str(R.string.boost_done, String.format(Locale.US, "%.0f", out[14]), (int) Math.round(out[15] * 100),
+                        String.format(Locale.US, "%.0f", out[16]), (int) Math.round(out[17] * 100)), false);
+                } else if (r == 0) say(str(R.string.boost_none), false);
+                else if (cur.id().equals(currentId)) say(str(R.string.boost_impossible), false);
+                if (cur.id().equals(currentId)) play(cur);
+                changed();
+            });
+        });
+    }
+
+    void cancelBoost() { Native.cancelBoost(); }
+
+    void resetBoost() {
+        Channel cur = current();
+        if (cur == null) return;
+        worker.execute(() -> {
+            profiles.remove(cur.freq);
+            tunedFreq = 0;
+            java.util.Map<Integer, double[]> snap = new java.util.HashMap<>(profiles);
+            ui.post(() -> {
+                boostedFreqs = new java.util.HashSet<>(snap.keySet());
+                saveProfiles(snap);
+                autoBoostTried.remove(cur.freq);
+                say(str(R.string.boost_removed), false);
+                play(cur);
+            });
+        });
+    }
+
+    private void checkAutoBoost(SignalInfo s) {
+        Channel cur = current();
+        if (!autoBoost() || boosting || scanning || deviceState != DeviceState.READY || cur == null || cur.isWeakMux()
+            || boostedFreqs.contains(cur.freq) || autoBoostTried.contains(cur.freq) || playState == PlayState.IDLE || playState == PlayState.SCRAMBLED) { weakSince = 0; return; }
+        boolean weak = s.has && (!s.locked || s.errorPercent() > 3);
+        if (!weak) { weakSince = 0; return; }
+        long now = System.currentTimeMillis();
+        if (weakSince == 0) weakSince = now;
+        if (now - weakSince > 10000) { weakSince = 0; boostSignal(true); }
+    }
     boolean startLast() { return prefs.getBoolean("startLast", true); }
     String audioLang() { return prefs.getString("audioLang", isLt() ? "lit" : "eng"); }
     static boolean isLt() { return "lt".equals(Locale.getDefault().getLanguage()); }
@@ -320,6 +431,7 @@ final class Engine {
 
     void play(Channel ch, boolean preview) {
         if (deviceState != DeviceState.READY) return;
+        if (boosting && !ch.id().equals(currentId)) Native.cancelBoost();
         if (!preview) previewChannel = null;
         currentId = ch.id();
         if (!preview) prefs.edit().putString("last", ch.id()).apply();
@@ -339,7 +451,7 @@ final class Engine {
             if (g != gen.get() || dvb == 0) return;
             Native.stopStream(dvb);
             if (ch.isWeakMux()) {
-                Native.tune(dvb, ch.freq, ch.bw, 4000);
+                tuneP(ch.freq, ch.bw, 4000);
                 tunedFreq = ch.freq; tunedBw = ch.bw;
                 List<Channel> svcs = new ArrayList<>();
                 for (int k = 0; k < 6 && g == gen.get(); k++) {   // about 30 s
@@ -357,6 +469,7 @@ final class Engine {
                         playState = PlayState.NO_SIGNAL;
                         say(sg.has ? str(R.string.weak_mux_play, String.format(Locale.US, "%.0f", sg.cnr)) : str(R.string.no_signal), false);
                         if (i >= 0) { channels.set(i, weakMux(ch.freq, ch.bw, sg.cnr)); saveChannels(); }
+                        if (sg.has && autoBoost() && !boostedFreqs.contains(ch.freq) && !autoBoostTried.contains(ch.freq)) boostSignal(true);
                     } else if (i >= 0) {
                         channels.remove(i);
                         int at = i;
@@ -370,13 +483,13 @@ final class Engine {
                 return;
             }
             if (ch.scrambled) {
-                if (tunedFreq != ch.freq) { Native.tune(dvb, ch.freq, ch.bw, 3000); tunedFreq = ch.freq; tunedBw = ch.bw; }
+                if (tunedFreq != ch.freq) { tuneP(ch.freq, ch.bw, 3000); tunedFreq = ch.freq; tunedBw = ch.bw; }
                 ui.post(() -> { if (ch.id().equals(currentId)) { playState = PlayState.SCRAMBLED; changed(); } });
                 return;
             }
             boolean locked = true;
             if (tunedFreq != ch.freq || tunedBw != ch.bw) {
-                locked = Native.tune(dvb, ch.freq, ch.bw, 3000);
+                locked = tuneP(ch.freq, ch.bw, 3000);
                 tunedFreq = ch.freq;
                 tunedBw = ch.bw;
             }
@@ -461,7 +574,7 @@ final class Engine {
     // ---------------- signal / announcements ----------------
     private void poll() {
         ui.postDelayed(this::poll, 1000);
-        if (dvb == 0 || deviceState != DeviceState.READY) return;
+        if (dvb == 0 || deviceState != DeviceState.READY || boosting) return;
         worker.execute(() -> {
             long h = dvb;
             if (h == 0) return;
@@ -470,7 +583,7 @@ final class Engine {
             if (!s.locked && playState != PlayState.IDLE && currentId != null) {
                 if (++unlockedPolls % 10 == 9) Native.restartAcquisition(h);
             } else unlockedPolls = 0;
-            ui.post(() -> { signal = s; changed(); });
+            ui.post(() -> { signal = s; checkAutoBoost(s); changed(); });
         });
     }
 
@@ -590,7 +703,7 @@ final class Engine {
             for (int i = 0; i < muxes.size() && !cancel; i++) {
                 int k = i;
                 ui.post(() -> { epgProgress = str(R.string.updating_guide, k + 1, muxes.size()); changed(); });
-                if (!Native.tune(dvb, muxes.get(i)[0], muxes.get(i)[1], 3000)) continue;
+                if (!tuneP(muxes.get(i)[0], muxes.get(i)[1], 3000)) continue;
                 int last = Native.epgSections(dvb), lastV = Native.epgVersion(dvb);
                 double stable = 0, total = 0;
                 while (total < 40 && stable < 5 && !cancel) {
@@ -672,7 +785,7 @@ final class Engine {
                 int k = i;
                 ui.post(() -> { scanProgress = k; changed(); });
                 scanned.add(st[0]);
-                boolean locked = Native.tune(dvb, st[0], st[1], 2000);
+                boolean locked = tuneP(st[0], st[1], 2000);
                 List<Channel> svcs = new ArrayList<>();
                 if (locked) { Native.waitServices(dvb, 20000); svcs = services(st[0], st[1]); }
                 SignalInfo s = SignalInfo.parse(Native.signal(dvb));
@@ -764,7 +877,7 @@ final class Engine {
         tunerBegin();
         worker.execute(() -> {
             if (g != gen.get() || dvb == 0) return;
-            boolean locked = Native.tune(dvb, st[0], st[1], timeout);
+            boolean locked = tuneP(st[0], st[1], timeout);
             tunedFreq = st[0]; tunedBw = st[1];
             tunerProbe(st, locked, g);
         });
@@ -785,7 +898,7 @@ final class Engine {
                 int idx = i;
                 ui.post(() -> { if (g == gen.get()) { tunerIndex = idx; changed(); } });
                 int[] st = plan.get(i);
-                boolean locked = Native.tune(dvb, st[0], st[1], 1500);
+                boolean locked = tuneP(st[0], st[1], 1500);
                 tunedFreq = st[0]; tunedBw = st[1];
                 SignalInfo s = SignalInfo.parse(Native.signal(dvb));
                 if (locked || s.has) { tunerProbe(st, locked, g); return; }

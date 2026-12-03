@@ -76,7 +76,10 @@ public sealed class MainWindow : Window
         menu.Items.Add(Ui.Menu(L10n.T("Channel"),
             Ui.Item(L10n.T("Next channel"), engine.Next, "Ctrl+Down"),
             Ui.Item(L10n.T("Previous channel"), engine.Previous, "Ctrl+Up"),
-            Ui.Item(L10n.T("Channel info"), OpenInfo, "Ctrl+I")));
+            Ui.Item(L10n.T("Channel info"), OpenInfo, "Ctrl+I"),
+            new Separator(),
+            Ui.Item(L10n.T("Boost signal"), () => { if (engine.Boosting) engine.CancelBoost(); else engine.BoostSignal(); }, "Ctrl+B"),
+            Ui.Item(L10n.T("Remove signal boost"), engine.ResetBoost)));
         menu.Items.Add(Ui.Menu(L10n.T("Playback"),
             Ui.Item(L10n.T("Record"), engine.ToggleRecording, "Ctrl+R"),
             Ui.Item(L10n.T("Mute"), () => engine.Muted = !engine.Muted, "Ctrl+M"),
@@ -166,6 +169,7 @@ public sealed class MainWindow : Window
         Ui.Bind(this, Key.Up, ModifierKeys.Control, engine.Previous);
         Ui.Bind(this, Key.G, ModifierKeys.Control, OpenEpg);
         Ui.Bind(this, Key.I, ModifierKeys.Control, OpenInfo);
+        Ui.Bind(this, Key.B, ModifierKeys.Control, () => { if (engine.Boosting) engine.CancelBoost(); else engine.BoostSignal(); });
         Ui.Bind(this, Key.R, ModifierKeys.Control, engine.ToggleRecording);
         Ui.Bind(this, Key.K, ModifierKeys.Control, OpenScan);
         Ui.Bind(this, Key.M, ModifierKeys.Control, () => engine.Muted = !engine.Muted);

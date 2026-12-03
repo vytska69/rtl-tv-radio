@@ -12,6 +12,12 @@ final class Native {
     static native void setBias(long ctx, boolean on);
     static native boolean tune(long ctx, int freq, int bw, int timeoutMs);
     static native void restartAcquisition(long ctx);
+    /** boost profile = double[18]: 14 receiver knobs, then CNR/PER before and after; null = normal settings */
+    static native void setTuning(long ctx, double[] profile);
+    interface Progress { void on(int percent); }
+    /** blocking 1–4 min; returns 1 improved (out filled), 0 nothing better, -1 cancelled/no signal */
+    static native int boost(long ctx, int freq, int bw, double[] out, Progress cb);
+    static native void cancelBoost();
     static native int waitServices(long ctx, int ms);
     static native String signal(long ctx);
     static native String services(long ctx);

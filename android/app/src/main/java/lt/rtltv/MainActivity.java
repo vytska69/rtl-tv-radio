@@ -92,6 +92,7 @@ public class MainActivity extends Activity implements Engine.Listener {
         row.addView(btn(getString(R.string.guide), R.string.guide, v -> startActivity(new Intent(this, EpgActivity.class))));
         row.addView(btn(getString(R.string.scan), R.string.scan, v -> startActivity(new Intent(this, ScanActivity.class))));
         row.addView(btn(getString(R.string.info), R.string.info, v -> showInfo()));
+        row.addView(btn(getString(R.string.boost), R.string.boost, v -> { if (e.boosting) e.cancelBoost(); else e.boostSignal(false); }));
         row.addView(btn(getString(R.string.settings), R.string.settings, v -> startActivity(new Intent(this, SettingsActivity.class))));
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.addView(row);
@@ -286,6 +287,7 @@ public class MainActivity extends Activity implements Engine.Listener {
         SignalInfo s = e.signal;
         StringBuilder t = new StringBuilder();
         t.append(getString(R.string.frequency)).append(": ").append(c.mhz()).append(" MHz, ").append(c.bw / 1_000_000).append(" MHz\n");
+        t.append(getString(R.string.boost_state)).append(": ").append(getString(e.boostedFreqs.contains(c.freq) ? R.string.on : R.string.off)).append('\n');
         t.append(getString(R.string.quality)).append(": ").append(s.has ? String.format(Locale.US, "%.1f dB", s.cnr) : "–").append('\n');
         t.append(getString(R.string.errors)).append(": ").append(s.errorPercent()).append(" %\n");
         t.append(getString(R.string.strength)).append(": ").append(s.strength).append(" %\n");

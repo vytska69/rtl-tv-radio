@@ -49,6 +49,7 @@ public class SettingsActivity extends Activity {
         gain.setEnabled(!e.gainAuto());
         gainLabel.setText(getString(R.string.gain, String.format(Locale.US, "%.1f", e.gainDb())));
         gain.setContentDescription(gainLabel.getText());
+        root.addView(check(R.string.auto_boost, e.autoBoost(), v -> p.edit().putBoolean("autoBoost", v).apply()));
         root.addView(check(R.string.auto_gain, e.gainAuto(), v -> { p.edit().putBoolean("gainAuto", v).apply(); gain.setEnabled(!v); e.applyGain(); }));
         gain.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int v, boolean user) {
