@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <stdarg.h>
 #include <time.h>
 #include <libusb.h>
@@ -240,6 +241,52 @@ static void rtl_detail(sb_t *s, int idx)
 	sb_printf(s, "demod page0 0x00..0x0f:");
 	for (int i = 0; i < 16; i++) sb_printf(s, " %02x", rtlsdr_demod_read_reg(d, 0, (uint16_t)i, 1) & 0xff);
 	sb_printf(s, "\n");
+	/* Raw RF energy on the TV channels (SDR mode, independent of DVB-T): a TV transmitter shows as a band
+	   clearly above the median. Energy but no DVB-T lock = DVB-T2 (or another system); flat = no antenna/signal. */
+	{
+		int ok = rtlsdr_set_sample_rate(d, 2400000) == 0;
+		rtlsdr_set_tuner_gain_mode(d, 1);
+		rtlsdr_set_tuner_gain(d, 297);
+		rtlsdr_set_agc_mode(d, 0);
+		static uint8_t buf[262144];
+		double pw[60]; uint32_t fr[60]; int n = 0;
+		if (ok) {
+			for (int ch = 21; ch <= 69 && n < 60; ch++) {
+				uint32_t f = 474000000u + (uint32_t)(ch - 21) * 8000000u;
+				if (rtlsdr_set_center_freq(d, f) < 0) continue;
+				rtlsdr_reset_buffer(d);
+				int got = 0;
+				rtlsdr_read_sync(d, buf, sizeof buf, &got);   /* discard: settling */
+				rtlsdr_read_sync(d, buf, sizeof buf, &got);
+				if (got < 4096) continue;
+				double acc = 0, mi = 0, mq = 0;
+				int m = got / 2;
+				for (int k = 0; k < m; k++) { mi += buf[2 * k]; mq += buf[2 * k + 1]; }
+				mi /= m; mq /= m;
+				for (int k = 0; k < m; k++) { double a = buf[2 * k] - mi, b = buf[2 * k + 1] - mq; acc += a * a + b * b; }
+				pw[n] = 10 * log10(acc / m + 1e-9); fr[n] = f; n++;
+			}
+		}
+		if (n > 0) {
+			double sorted[60];
+			memcpy(sorted, pw, sizeof(double) * (size_t)n);
+			for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++) if (sorted[b] < sorted[a]) { double t = sorted[a]; sorted[a] = sorted[b]; sorted[b] = t; }
+			double med = sorted[n / 2];
+			sb_printf(s, "RF energy per UHF channel (SDR mode, gain 29.7 dB, dB above the median %.1f):\n", med);
+			int strong = 0;
+			for (int k = 0; k < n; k++) {
+				double d0 = pw[k] - med;
+				if (d0 > 3) strong++;
+				int mobile = fr[k] >= 758000000u;   /* 758-788 MHz 5G/LTE 700, 791-821 MHz LTE 800 downlink (Europe) */
+				if (d0 > 3 && mobile) strong--;
+				sb_printf(s, "  %5.1f MHz %+5.1f dB%s\n", fr[k] / 1e6, d0,
+					d0 <= 3 ? "" : mobile ? "  <- mobile network (5G/LTE), not TV" : d0 > 6 ? "  <- TV transmitter" : "  <- weak TV transmitter");
+			}
+			sb_printf(s, "TV channels with energy: %d (energy but no DVB-T lock in the scan = DVB-T2 or another system; none = no antenna / no signal)\n", strong);
+		} else {
+			sb_printf(s, "RF energy scan: no samples (USB read failed)\n");
+		}
+	}
 	rtlsdr_close(d);
 }
 
