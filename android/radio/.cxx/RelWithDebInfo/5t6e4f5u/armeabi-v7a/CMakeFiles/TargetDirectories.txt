@@ -1,0 +1,4 @@
+/Users/vytautas/Documents/rtl-tv/android/radio/.cxx/RelWithDebInfo/5t6e4f5u/armeabi-v7a/CMakeFiles/usb1.dir
+/Users/vytautas/Documents/rtl-tv/android/radio/.cxx/RelWithDebInfo/5t6e4f5u/armeabi-v7a/CMakeFiles/rtlradio.dir
+/Users/vytautas/Documents/rtl-tv/android/radio/.cxx/RelWithDebInfo/5t6e4f5u/armeabi-v7a/CMakeFiles/edit_cache.dir
+/Users/vytautas/Documents/rtl-tv/android/radio/.cxx/RelWithDebInfo/5t6e4f5u/armeabi-v7a/CMakeFiles/rebuild_cache.dir

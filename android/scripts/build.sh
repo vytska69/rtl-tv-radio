@@ -9,4 +9,5 @@ export ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetool
 [ -f local.properties ] || echo "sdk.dir=$ANDROID_HOME" > local.properties
 gradle --no-daemon assembleRelease
 mkdir -p ../dist && cp app/build/outputs/apk/release/app-release.apk ../dist/RTL-TV-1.0-android.apk
-ls -la ../dist/RTL-TV-1.0-android.apk
+cp radio/build/outputs/apk/release/radio-release.apk ../dist/RTL-Radio-1.0-android.apk
+ls -la ../dist/RTL-TV-1.0-android.apk ../dist/RTL-Radio-1.0-android.apk

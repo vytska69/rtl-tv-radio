@@ -46,6 +46,7 @@ typedef void (*sdr_progress_cb)(double fraction, void *user);
 
 int sdr_device_count(void);
 sdr_ctx *sdr_open(int index, char *err, size_t errlen);
+sdr_ctx *sdr_open_fd(int fd, char *err, size_t errlen);   /* Android USB host */
 void sdr_close(sdr_ctx *c);
 int sdr_alive(sdr_ctx *c);
 void sdr_set_gain(sdr_ctx *c, int tenths_db);   /* < 0 automatic */

@@ -9,7 +9,7 @@ spoken announcements, and Lithuanian + English interface.
 | App | Platforms | What it does |
 |---|---|---|
 | **RTL TV** | macOS (Apple Silicon), Windows 10/11 x64, Android 7+ | Digital terrestrial TV (DVB-T): scan, watch, TV guide, record |
-| **RTL Radio** | macOS (Apple Silicon) | Radio receiver 0.5–1766 MHz: FM with RDS, AM, SSB, NFM, all-band scan, spectrum scan |
+| **RTL Radio** | macOS (Apple Silicon), Android 8+ | Radio receiver 0.5–1766 MHz: FM with RDS, AM, SSB, NFM, all-band scan, spectrum scan |
 | `rtltv` | macOS command line | DVB-T in the terminal, antenna aiming mode |
 
 Downloads: see **Releases**.
@@ -30,6 +30,9 @@ Limits of the hardware: DVB-T2, DVB-C and DVB-S cannot be received with an RTL28
 for software decoding). The RTL-SDR Blog V4 tunes 0.5–1766 MHz; long wave (below 500 kHz) is practically not received.
 
 ## Features
+
+**Signal boost (RTL TV)**: for weak multiplexes the app tunes the receiver itself – tuner gain stages, image rejection,
+LO offset, IF filter and demodulator loops – keeps what lowers the errors and remembers it per frequency (Cmd/Ctrl+B or automatic).
 
 **RTL TV**: automatic scan (Europe / Australia, VHF/UHF, custom), radio-style manual tuner (step / seek, spoken results, preview),
 antenna aiming with spoken signal quality, picture in the app window or full screen, audio tracks (audio description), DVB subtitles,
@@ -74,7 +77,7 @@ Sukurtos galvojant apie aklus ir silpnaregius: pilnas **VoiceOver / NVDA / JAWS 
 valdymas klaviatūra, balsiniai pranešimai, lietuvių ir anglų kalbos.
 
 * **RTL TV** (macOS, Windows, Android) – skaitmeninė antžeminė televizija (DVB-T): paieška, žiūrėjimas, TV programa, įrašymas.
-* **RTL Radio** (macOS) – radijo imtuvas 0,5–1766 MHz: FM su RDS, AM, SSB, NFM, visų dažnių paieška, spektro skenavimas.
+* **RTL Radio** (macOS, Android) – radijo imtuvas 0,5–1766 MHz: FM su RDS, AM, SSB, NFM, visų dažnių paieška, spektro skenavimas.
 
 Tvarkyklių nereikia: programos pačios perjungia RTL2832U lustą į DVB-T režimą. Windows sistemoje USB prieigai vienu paspaudimu
 įdiegiama pasirašyta UsbDk tvarkyklė; Android telefone nereikia nei tvarkyklės, nei root – imtuvas jungiamas per USB OTG adapterį.
@@ -84,7 +87,7 @@ Atsisiuntimai – skiltyje **Releases**:
 * macOS: `.dmg` – nutempkite programą į „Applications“; pirmą kartą atidarykite dešiniu pelės mygtuku → „Open“.
 * Windows: `RTL-TV-Setup-1.0.exe` (diegimo programa su tvarkykle) arba `RTL-TV-1.0-portable.exe`.
   SmartScreen įspėjimui: „Daugiau informacijos“ → „Vis tiek paleisti“.
-* Android: `RTL-TV-1.0-android.apk` – leiskite diegti iš nežinomų šaltinių; imtuvą junkite per OTG adapterį.
+* Android: `RTL-TV-1.0-android.apk` ir `RTL-Radio-1.0-android.apk` – leiskite diegti iš nežinomų šaltinių; imtuvą junkite per OTG adapterį.
 
 Ribos: DVB-T2, DVB-C ir DVB-S su RTL2832U priimti neįmanoma. RTL-SDR Blog V4 derinamas 0,5–1766 MHz; ilgųjų bangų (žemiau 500 kHz) praktiškai negirdi.
 Jei jūsų imtuvas nepalaikomas – programoje paspauskite „Kopijuoti įrenginio ataskaitą“ ir atsiųskite ją (GitHub „Issues“).

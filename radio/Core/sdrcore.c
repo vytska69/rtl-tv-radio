@@ -24,6 +24,8 @@
 #ifndef WAVE_FORMAT_IEEE_FLOAT
 #define WAVE_FORMAT_IEEE_FLOAT 0x0003
 #endif
+#elif defined(__ANDROID__)
+#include <aaudio/AAudio.h>
 #else
 #include <AudioToolbox/AudioToolbox.h>
 #endif
@@ -417,6 +419,8 @@ struct sdr_ctx {
 	float *wbuf[6];
 	HANDLE wev;
 	pthread_t wthr;
+#elif defined(__ANDROID__)
+	AAudioStream *as;
 #else
 	AudioComponentInstance au;
 #endif
@@ -512,6 +516,39 @@ static void audio_close(sdr_ctx *c)
 	for (int i = 0; i < 6; i++) { waveOutUnprepareHeader(c->wo, &c->wh[i], sizeof(WAVEHDR)); free(c->wbuf[i]); }
 	waveOutClose(c->wo);
 	CloseHandle(c->wev);
+}
+#elif defined(__ANDROID__)
+static aaudio_data_callback_result_t aa_cb(AAudioStream *s, void *user, void *data, int32_t frames)
+{
+	(void)s;
+	audio_fill(user, data, (unsigned)frames);
+	return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+
+static void audio_open(sdr_ctx *c)
+{
+	AAudioStreamBuilder *b;
+	if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return;
+	AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_FLOAT);
+	AAudioStreamBuilder_setChannelCount(b, 2);
+	AAudioStreamBuilder_setSampleRate(b, AR);
+	/* usage defaults to media, so the volume keys and TalkBack ducking behave like a music player */
+	AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_NONE);
+	AAudioStreamBuilder_setDataCallback(b, aa_cb, c);
+	aaudio_result_t r = AAudioStreamBuilder_openStream(b, &c->as);
+	AAudioStreamBuilder_delete(b);
+	if (r != AAUDIO_OK) { c->as = NULL; return; }
+	AAudioStream_requestStart(c->as);
+	c->au_on = 1;
+}
+
+static void audio_close(sdr_ctx *c)
+{
+	if (!c->au_on) return;
+	AAudioStream_requestStop(c->as);
+	AAudioStream_close(c->as);
+	c->as = NULL;
+	c->au_on = 0;
 }
 #else
 static OSStatus au_render(void *ref, AudioUnitRenderActionFlags *f, const AudioTimeStamp *t, UInt32 b, UInt32 n, AudioBufferList *io)
@@ -886,10 +923,21 @@ static void hw_tune(sdr_ctx *c)
 
 int sdr_device_count(void) { return (int)rtlsdr_get_device_count(); }
 
+extern int rtlsdr_wrap_fd;
+
+/* Android: open the dongle from a USB file descriptor (UsbDeviceConnection) */
+sdr_ctx *sdr_open_fd(int fd, char *err, size_t errlen)
+{
+	rtlsdr_wrap_fd = fd;
+	sdr_ctx *c = sdr_open(0, err, errlen);
+	rtlsdr_wrap_fd = -1;
+	return c;
+}
+
 sdr_ctx *sdr_open(int index, char *err, size_t errlen)
 {
 	if (err && errlen) err[0] = 0;
-	if (sdr_device_count() <= index) { if (err) snprintf(err, errlen, "no-device"); return NULL; }
+	if (rtlsdr_wrap_fd < 0 && sdr_device_count() <= index) { if (err) snprintf(err, errlen, "no-device"); return NULL; }
 	sdr_ctx *c = calloc(1, sizeof *c);
 	if (rtlsdr_open(&c->dev, (uint32_t)index) < 0) { if (err) snprintf(err, errlen, "busy"); free(c); return NULL; }
 	for (int i = 0; i < 256; i++) lut[i] = (i - 127.5f) / 127.5f;

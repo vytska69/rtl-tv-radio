@@ -1,0 +1,33 @@
+{
+  "buildFiles": [
+    "/Users/vytautas/Documents/rtl-tv/android/radio/src/main/cpp/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/opt/homebrew/share/android-commandlinetools/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/Users/vytautas/Documents/rtl-tv/android/radio/.cxx/RelWithDebInfo/5t6e4f5u/x86_64",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/opt/homebrew/share/android-commandlinetools/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/Users/vytautas/Documents/rtl-tv/android/radio/.cxx/RelWithDebInfo/5t6e4f5u/x86_64",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "rtlradio::@6890427a1f51a3e7e1df": {
+      "artifactName": "rtlradio",
+      "abi": "x86_64",
+      "output": "/Users/vytautas/Documents/rtl-tv/android/radio/build/intermediates/cxx/RelWithDebInfo/5t6e4f5u/obj/x86_64/librtlradio.so",
+      "runtimeFiles": []
+    },
+    "usb1::@6890427a1f51a3e7e1df": {
+      "artifactName": "usb1",
+      "abi": "x86_64",
+      "output": "/Users/vytautas/Documents/rtl-tv/android/radio/.cxx/RelWithDebInfo/5t6e4f5u/x86_64/libusb1.a",
+      "runtimeFiles": []
+    }
+  }
+}
