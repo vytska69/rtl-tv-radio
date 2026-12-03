@@ -9,6 +9,73 @@ func trf(_ s: String, _ a: CVarArg...) -> String { String(format: tr(s), argumen
 enum L10n {
     static var lt: Bool { Locale.preferredLanguages.first?.hasPrefix("lt") ?? false }
     static let table: [String: String] = [
+        "TV guide": "TV programa",
+        "Scan": "Paieška",
+        "Receiver": "Imtuvas",
+        "Channel": "Kanalas",
+        "Quality": "Kokybė",
+        "Errors": "Klaidos",
+        "Strength": "Stiprumas",
+        "State": "Būsena",
+        "Modulation": "Moduliacija",
+        "Frequency": "Dažnis",
+        "No signal": "Nėra signalo",
+        "Gain": "Stiprinimas",
+        "Automatic gain": "Automatinis stiprinimas",
+        "Bias-T (antenna amplifier power)": "Bias-T (antenos stiprintuvo maitinimas)",
+        "Signal boost": "Signalo stiprinimas",
+        "Boosting: %d percent": "Stiprinama: %d procentų",
+        "Stop signal boost": "Stabdyti signalo stiprinimą",
+        "Boost signal": "Stiprinti signalą",
+        "Remove signal boost": "Pašalinti signalo stiprinimą",
+        "Boost weak channels automatically": "Automatiškai stiprinti silpnus kanalus",
+        "Recording on the Mac": "Įrašymas Mac kompiuteryje",
+        "Record": "Įrašyti",
+        "Stop recording": "Stabdyti įrašymą",
+        "Recording since %@": "Įrašoma nuo %@",
+        "Mac sound": "Mac garsas",
+        "Mute on the Mac": "Nutildyti Mac kompiuteryje",
+        "Reconnect": "Prisijungti iš naujo",
+        "Device report": "Įrenginio ataskaita",
+        "Device report copied.": "Įrenginio ataskaita nukopijuota.",
+        "Ready": "Paruoštas",
+        "No receiver connected to the Mac": "Prie Mac neprijungtas imtuvas",
+        "Receiver busy": "Imtuvas užimtas",
+        "Unsupported receiver": "Nepalaikomas imtuvas",
+        "Receiver disconnected": "Imtuvas atjungtas",
+        "Automatic scan": "Automatinė paieška",
+        "Region": "Regionas",
+        "Europe": "Europa",
+        "Australia": "Australija",
+        "Keep channels on frequencies that are not found": "Palikti kanalus dažniuose, kurių nerasta",
+        "Scanning…": "Ieškoma…",
+        "Stop": "Stabdyti",
+        "Start scan": "Pradėti paiešką",
+        "Manual tuning (like a radio)": "Rankinis derinimas (kaip radijas)",
+        "Channel %@": "Kanalas %@",
+        "Previous": "Ankstesnis",
+        "Seek down": "Ieškoti žemyn",
+        "Seek up": "Ieškoti aukštyn",
+        "Frequency, MHz": "Dažnis, MHz",
+        "Bandwidth": "Juostos plotis",
+        "Tune": "Derinti",
+        "saved": "išsaugota",
+        "Save": "Išsaugoti",
+        "Save all": "Išsaugoti visus",
+        "Day": "Diena",
+        "Updating guide… %d of %d": "Atnaujinama programa… %d iš %d",
+        "Update guide for all channels": "Atnaujinti visų kanalų programą",
+        "No programme information": "Nėra programos informacijos",
+        "Watch": "Žiūrėti",
+        "Close": "Uždaryti",
+        "Today": "Šiandien",
+        "Tomorrow": "Rytoj",
+        "Delete": "Ištrinti",
+        "Rename": "Pervadinti",
+        "Move up": "Perkelti aukštyn",
+        "Move down": "Perkelti žemyn",
+        "Name": "Pavadinimas",
+        "Cancel": "Atšaukti",
         "Searching for the Mac with RTL TV…": "Ieškomas Mac su RTL TV…",
         "Servers": "Serveriai",
         "Address (e.g. 192.168.1.20)": "Adresas (pvz. 192.168.1.20)",
@@ -84,10 +151,12 @@ final class Client: ObservableObject {
     @Published var playURL: URL?
     @Published var currentID: String?
     @Published var busy = false
+    @Published var state = RState()
     private var browser: NWBrowser?
     private var statusTask: Task<Void, Never>?
 
-    var current: RemoteChannel? { channels.first { $0.id == currentID } }
+    var extra: RemoteChannel?
+    var current: RemoteChannel? { channels.first { $0.id == currentID } ?? (extra?.id == currentID ? extra : nil) }
 
     func startBrowsing() {
         guard browser == nil else { return }
@@ -151,7 +220,7 @@ final class Client: ObservableObject {
         statusTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.pollStatus()
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
             }
         }
     }
@@ -161,7 +230,23 @@ final class Client: ObservableObject {
         base = nil; channels = []; playURL = nil; currentID = nil; message = ""
     }
 
-    private func get<T: Decodable>(_ path: String, timeout: TimeInterval = 8) async throws -> T {
+    func getPublic<T: Decodable>(_ path: String) async throws -> T { try await get(path) }
+
+    func text(_ path: String) async throws -> String {
+        guard let base, let url = URL(string: path, relativeTo: base) else { throw URLError(.badURL) }
+        let (d, _) = try await URLSession.shared.data(from: url)
+        return String(decoding: d, as: UTF8.self)
+    }
+
+    /// play something that is not in the saved list (a channel found by the manual tuner)
+    func playRemote(id: String, name: String) {
+        if let ch = channels.first(where: { $0.id == id }) { play(ch); return }
+        let tmp = RemoteChannel(id: id, number: 0, name: name, radio: false, scrambled: false, weak: false)
+        extra = tmp
+        play(tmp)
+    }
+
+    func get<T: Decodable>(_ path: String, timeout: TimeInterval = 8) async throws -> T {
         guard let base, let url = URL(string: path, relativeTo: base) else { throw URLError(.badURL) }
         var r = URLRequest(url: url)
         r.timeoutInterval = timeout
@@ -223,6 +308,13 @@ final class Client: ObservableObject {
 
     func pollStatus() async {
         guard base != nil else { return }
+        if let st: RState = try? await get("/api/state", timeout: 5) {
+            let savedChanged = (st.channel?.saved == true) != (state.channel?.saved == true)
+            let scanEnded = state.scanning == true && st.scanning != true
+            let tunerSaved = (st.tuner?.services ?? []).filter { $0.saved == true }.count != (state.tuner?.services ?? []).filter { $0.saved == true }.count
+            state = st
+            if savedChanged || scanEnded || tunerSaved { await loadChannels() }
+        }
         if let s: RemoteStatus = try? await get("/api/status", timeout: 5) {
             let oldSession = status.session
             status = s

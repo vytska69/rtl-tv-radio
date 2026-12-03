@@ -19,8 +19,15 @@ struct RTLTVRemoteApp: App {
 struct RootView: View {
     @EnvironmentObject var c: Client
     var body: some View {
-        NavigationStack {
-            if c.base == nil { ServerView() } else { ChannelsView() }
+        if c.base == nil {
+            NavigationStack { ServerView() }
+        } else {
+            TabView {
+                NavigationStack { ChannelsView() }.tabItem { Label(tr("Channels"), systemImage: "tv") }
+                NavigationStack { GuideView() }.tabItem { Label(tr("TV guide"), systemImage: "calendar") }
+                NavigationStack { ScanRemoteView() }.tabItem { Label(tr("Scan"), systemImage: "magnifyingglass") }
+                NavigationStack { ReceiverView() }.tabItem { Label(tr("Receiver"), systemImage: "antenna.radiowaves.left.and.right") }
+            }
         }
     }
 }
@@ -57,6 +64,13 @@ struct ServerView: View {
 struct ChannelsView: View {
     @EnvironmentObject var c: Client
     @State private var showPlayer = false
+    @State private var rename: RemoteChannel?
+    @State private var newName = ""
+
+    private func move(_ ch: RemoteChannel, _ d: Int) {
+        c.call("/api/channel/move", ["id": ch.id, "delta": "\(d)"])
+        Task { try? await Task.sleep(nanoseconds: 500_000_000); await c.loadChannels() }
+    }
     var body: some View {
         List {
             if !c.message.isEmpty && c.playURL == nil { Section { Text(c.message) } }
@@ -72,7 +86,23 @@ struct ChannelsView: View {
                     }
                 }
                 .accessibilityAddTraits(ch.id == c.currentID ? .isSelected : [])
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) { c.call("/api/channel/delete", ["id": ch.id]); Task { try? await Task.sleep(nanoseconds: 500_000_000); await c.loadChannels() } } label: { Label(tr("Delete"), systemImage: "trash") }
+                    Button { rename = ch; newName = ch.name } label: { Label(tr("Rename"), systemImage: "pencil") }
+                }
+                .accessibilityAction(named: tr("Rename")) { rename = ch; newName = ch.name }
+                .accessibilityAction(named: tr("Move up")) { move(ch, -1) }
+                .accessibilityAction(named: tr("Move down")) { move(ch, 1) }
+                .accessibilityAction(named: tr("Delete")) { c.call("/api/channel/delete", ["id": ch.id]); Task { try? await Task.sleep(nanoseconds: 500_000_000); await c.loadChannels() } }
             }
+        }
+        .alert(tr("Rename"), isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } })) {
+            TextField(tr("Name"), text: $newName)
+            Button(tr("Save")) {
+                if let r = rename { c.call("/api/channel/rename", ["id": r.id, "name": newName]); Task { try? await Task.sleep(nanoseconds: 500_000_000); await c.loadChannels() } }
+                rename = nil
+            }
+            Button(tr("Cancel"), role: .cancel) { rename = nil }
         }
         .navigationTitle(c.serverName.isEmpty ? tr("Channels") : c.serverName)
         .toolbar {

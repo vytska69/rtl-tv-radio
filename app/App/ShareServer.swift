@@ -176,11 +176,13 @@ final class ShareServer {
         if p == "/api/play" {
             let id = query["id"] ?? ""
             DispatchQueue.main.async {
-                guard let e = self.engine, let ch = e.channels.first(where: { $0.id == id }) else {
+                guard let e = self.engine, let ch = e.channels.first(where: { $0.id == id })
+                        ?? (e.previewChannel?.id == id ? e.previewChannel : nil)
+                        ?? e.manualServices.first(where: { $0.id == id }) else {
                     self.q.async { reply("404 Not Found", "application/json", self.json(["error": "no such channel"])) }
                     return
                 }
-                if e.currentID != ch.id { e.play(ch) }
+                if e.currentID != ch.id { e.play(ch, preview: !e.channels.contains(where: { $0.id == ch.id })) }
                 self.q.async {
                     guard Self.ffmpegPath != nil else { reply("500 Internal Server Error", "application/json", self.json(["error": "ffmpeg missing"])); return }
                     if self.sessionChannel != ch.id || self.ffmpeg?.isRunning != true { _ = self.startStream(channelID: ch.id) }
@@ -201,6 +203,7 @@ final class ShareServer {
             }
             return
         }
+        if p.hasPrefix("/api/") && handleControl(p, query, reply) { return }
         if p == "/api/stop" {
             stopStream()
             reply("200 OK", "application/json", json(["ok": true]))
@@ -215,5 +218,115 @@ final class ShareServer {
             return
         }
         reply("200 OK", "text/plain; charset=utf-8", Data("RTL TV server. Use the RTL TV iPhone app.\n".utf8))
+    }
+
+    // MARK: full remote control
+
+    private func b(_ q: [String: String], _ k: String) -> Bool? { q[k].map { $0 == "1" || $0 == "true" } }
+
+    private func channelJSON(_ e: TVEngine, _ ch: Channel) -> [String: Any] {
+        ["id": ch.id, "name": ch.name, "radio": ch.isRadio, "scrambled": ch.scrambled, "weak": ch.isWeakMux,
+         "mhz": ch.mhz, "saved": e.isSaved(ch), "favorite": ch.favorite]
+    }
+
+    /// state + control endpoints; runs the engine call on main, answers with the new state
+    private func handleControl(_ p: String, _ q: [String: String], _ reply: @escaping (String, String, Data) -> Void) -> Bool {
+        let known = ["/api/state", "/api/set", "/api/device/reconnect", "/api/scan/start", "/api/scan/stop",
+                     "/api/tuner/plan", "/api/tuner/step", "/api/tuner/go", "/api/tuner/seek", "/api/tuner/exact", "/api/tuner/stop",
+                     "/api/tuner/save", "/api/tuner/saveall", "/api/boost/start", "/api/boost/stop", "/api/boost/reset",
+                     "/api/record/toggle", "/api/epg", "/api/epg/grab", "/api/epg/stop", "/api/channel/rename",
+                     "/api/channel/delete", "/api/channel/favorite", "/api/channel/move", "/api/playback/stop", "/api/report"]
+        guard known.contains(p) else { return false }
+        DispatchQueue.main.async {
+            guard let e = self.engine else { return }
+            let d = UserDefaults.standard
+            func ch(_ id: String?) -> Channel? { e.channels.first { $0.id == id } }
+            func plan() -> [ScanStep] {
+                let region = ScanRegion(rawValue: q["region"] ?? "europe") ?? .europe
+                return scanPlan(region: region, vhf: self.b(q, "vhf") ?? false, uhf: self.b(q, "uhf") ?? true,
+                                from: Double(q["from"] ?? "") ?? 474, to: Double(q["to"] ?? "") ?? 858,
+                                step: Double(q["step"] ?? "") ?? 8, bwMHz: Int(q["bw"] ?? "") ?? 8)
+            }
+            switch p {
+            case "/api/set":
+                if let v = self.b(q, "gainAuto") { d.set(v, forKey: "gainAuto") }
+                if let v = q["gainDB"].flatMap(Double.init) { d.set(min(max(v, 0), 49.6), forKey: "gainDB") }
+                if q["gainAuto"] != nil || q["gainDB"] != nil { e.applyGain() }
+                if let v = self.b(q, "biasTee") { d.set(v, forKey: "biasTee"); e.applyBias() }
+                if let v = self.b(q, "autoBoost") { d.set(v, forKey: "autoBoost") }
+                if let v = q["volume"].flatMap(Double.init) { e.volume = min(max(v, 0), 1) }
+                if let v = self.b(q, "muted") { e.muted = v }
+            case "/api/device/reconnect": e.openDevice()
+            case "/api/scan/start": e.autoScan(plan: plan(), keepOthers: self.b(q, "keep") ?? false)
+            case "/api/scan/stop": e.cancelScan()
+            case "/api/tuner/plan": e.setTunerPlan(plan())
+            case "/api/tuner/step": if e.tunerPlan.isEmpty { e.setTunerPlan(plan()) }; e.tunerStep(Int(q["dir"] ?? "1") ?? 1)
+            case "/api/tuner/go": if e.tunerPlan.isEmpty { e.setTunerPlan(plan()) }; e.tunerGo(Int(q["index"] ?? "0") ?? 0)
+            case "/api/tuner/seek": if e.tunerPlan.isEmpty { e.setTunerPlan(plan()) }; e.tunerSeek(Int(q["dir"] ?? "1") ?? 1)
+            case "/api/tuner/exact": e.tunerExact(freqMHz: Double(q["mhz"] ?? "") ?? 0, bwMHz: Int(q["bw"] ?? "8") ?? 8)
+            case "/api/tuner/stop": e.tunerStop()
+            case "/api/tuner/save": if let c = e.manualServices.first(where: { $0.id == q["id"] }) ?? e.previewChannel { e.save(c) }
+            case "/api/tuner/saveall": e.addChannels(e.manualServices)
+            case "/api/boost/start": e.boostSignal()
+            case "/api/boost/stop": e.cancelBoost()
+            case "/api/boost/reset": e.resetBoost()
+            case "/api/record/toggle": e.toggleRecording()
+            case "/api/epg/grab": e.grabEPG()
+            case "/api/epg/stop": e.cancelLongTask()
+            case "/api/channel/rename": if let c = ch(q["id"]), let n = q["name"], !n.isEmpty { e.rename(c, to: n) }
+            case "/api/channel/delete": if let c = ch(q["id"]) { e.delete(c) }
+            case "/api/channel/favorite": if let c = ch(q["id"]) { e.toggleFavorite(c) }
+            case "/api/channel/move": if let c = ch(q["id"]) { e.move(c, by: Int(q["delta"] ?? "0") ?? 0) }
+            case "/api/playback/stop": e.stopPlayback(); self.q.async { self.stopStream() }
+            case "/api/report": if e.deviceReport.isEmpty { e.makeDeviceReport() }
+            default: break
+            }
+            if p == "/api/epg" {
+                guard let c = ch(q["id"]) else { self.q.async { reply("404 Not Found", "application/json", self.json([])) }; return }
+                let day = Calendar.current.date(byAdding: .day, value: Int(q["day"] ?? "0") ?? 0, to: Date())!
+                let list: [[String: Any]] = e.events(for: c, on: day).map {
+                    ["start": Int($0.start.timeIntervalSince1970), "duration": $0.duration, "title": $0.title, "text": $0.text, "now": $0.isOn(at: Date())]
+                }
+                self.q.async { reply("200 OK", "application/json", self.json(list)) }
+                return
+            }
+            if p == "/api/report" {
+                let r = e.deviceReport
+                self.q.async { reply("200 OK", "text/plain; charset=utf-8", Data(r.utf8)) }
+                return
+            }
+            // state after the action (actions run asynchronously; the phone keeps polling)
+            let s = e.signal
+            let cur = e.current
+            let tunerStep: ScanStep? = e.tunerPlan.indices.contains(e.tunerIndex) ? e.tunerPlan[e.tunerIndex] : nil
+            var o: [String: Any] = [
+                "device": "\(e.deviceState)",
+                "devices": e.devices.map { cString($0.product).isEmpty ? cString($0.name) : cString($0.product) },
+                "playState": "\(e.playState)",
+                "channel": cur.map { self.channelJSON(e, $0) } ?? NSNull(),
+                "signal": ["locked": s.locked, "hasSignal": s.hasSignal, "cnr": s.cnr, "errors": s.errorPercent, "strength": s.strength,
+                           "modulation": s.modulation, "codeRate": s.codeRate, "guard": s.guard_, "fft": s.fft, "verdict": s.verdict,
+                           "mhz": Double(s.freq) / 1e6],
+                "recording": e.recordingURL != nil,
+                "recordingSince": e.recordingStart.map { Int($0.timeIntervalSince1970) } ?? 0,
+                "boosting": e.boosting, "boostProgress": e.boostProgress,
+                "boosted": cur.map { e.boostedFreqs.contains($0.freq) } ?? false,
+                "scanning": e.scanning, "scanProgress": e.scanProgress, "scanLog": Array(e.scanLog.suffix(30)),
+                "epgGrabbing": e.epgGrabbing, "epgProgress": [e.epgGrabProgress.0, e.epgGrabProgress.1],
+                "tuner": ["count": e.tunerPlan.count, "index": e.tunerIndex, "label": tunerStep?.label ?? "",
+                          "mhz": tunerStep.map { Double($0.freq) / 1e6 } ?? 0, "seeking": e.tunerSeeking,
+                          "message": e.manualMessage, "services": e.manualServices.map { self.channelJSON(e, $0) }],
+                "settings": ["gainAuto": e.gainAuto, "gainDB": e.gainDB, "biasTee": e.biasTee, "autoBoost": e.autoBoost,
+                             "volume": e.volume, "muted": e.muted],
+                "session": self.session,
+            ]
+            if let c = cur {
+                let nn = e.nowNext(c)
+                if let n = nn.now { o["now"] = n.title }
+                if let x = nn.next { o["next"] = x.title }
+            }
+            self.q.async { reply("200 OK", "application/json", self.json(o)) }
+        }
+        return true
     }
 }
