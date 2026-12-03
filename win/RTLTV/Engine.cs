@@ -308,12 +308,17 @@ public sealed class Engine : INotifyPropertyChanged
                     {
                         var dest = Path.Combine(Path.GetTempPath(), "rtltv-driver");
                         string common = $"--name \"RTL-SDR (RTL2832U)\" --manufacturer \"RTL TV\" --vid 0x{vids[i]:X4} --pid 0x{pids[i]:X4} --type 0 --dest \"{dest}\" --silent --stealth-cert --timeout 120000";
-                        // the dongle exposes two interfaces (composite) – driver goes on interface 0; retry without if needed
-                        foreach (var args in new[] { common + " --iid 0", common })
+                        // The dongle is composite: interface 0 = TV/SDR data (MI_00), interface 1 = infrared remote (MI_01,
+                        // shows up as an unknown device without a driver). WinUSB goes on interface 0 – that is what counts –
+                        // and also on interface 1 so Device Manager is clean. One elevated cmd = one administrator prompt.
+                        // Fallback without --iid for dongles that are not composite.
+                        string q(string x) => $"\"{wdi}\" {x}";
+                        foreach (var cmd in new[] { $"{q(common + " --iid 0")} && ({q(common + " --iid 1")} & exit /b 0)", q(common) })
                         {
-                            var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(wdi, args) { UseShellExecute = true, Verb = "runas", WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden });
+                            var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/s /c \"{cmd}\"")
+                                { UseShellExecute = true, Verb = "runas", WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden });
                             p?.WaitForExit();
-                            Log($"wdi-simple {args} -> {p?.ExitCode}");
+                            Log($"driver: {cmd} -> {p?.ExitCode}");
                             if (p?.ExitCode == 0) { ok = true; break; }
                         }
                     }

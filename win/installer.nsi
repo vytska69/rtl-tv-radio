@@ -68,12 +68,21 @@ SectionEnd
 Section "$(SecDrv)" SEC_DRV
   ; 1) WinUSB for a connected RTL-SDR (libwdi wdi-simple, the same driver Zadig installs)
   StrCpy $1 '--name "RTL-SDR (RTL2832U)" --manufacturer "RTL TV" --type 0 --dest "$TEMP\rtltv-driver" --silent --stealth-cert --timeout 120000'
+  ; interface 0 = TV/SDR data (needed); interface 1 = infrared remote (MI_01, only so Device Manager shows no unknown device)
   nsExec::ExecToLog '"$INSTDIR\driver\wdi-simple.exe" --vid 0x0BDA --pid 0x2838 --iid 0 $1'
   Pop $0
-  StrCmp $0 "0" done
+  StrCmp $0 "0" 0 try2832
+  nsExec::ExecToLog '"$INSTDIR\driver\wdi-simple.exe" --vid 0x0BDA --pid 0x2838 --iid 1 $1'
+  Pop $0
+  Goto done
+  try2832:
   nsExec::ExecToLog '"$INSTDIR\driver\wdi-simple.exe" --vid 0x0BDA --pid 0x2832 --iid 0 $1'
   Pop $0
-  StrCmp $0 "0" done
+  StrCmp $0 "0" 0 dk
+  nsExec::ExecToLog '"$INSTDIR\driver\wdi-simple.exe" --vid 0x0BDA --pid 0x2832 --iid 1 $1'
+  Pop $0
+  Goto done
+  dk:
   ; 2) otherwise the signed UsbDk driver (works for dongles plugged in later)
   ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\UsbDk" "ImagePath"
   StrCmp $0 "" 0 done
