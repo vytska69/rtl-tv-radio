@@ -36,7 +36,7 @@ jobs:
         mv "wdk/Windows Kits/8.0" wdk8
         ls wdk8/redist/wdf/x64 || true
         ./bootstrap.sh
-        ./configure --enable-examples-build --disable-debug --disable-shared --with-wdkdir=wdk8 --with-wdfver=1011
+        ./configure --enable-examples-build --disable-debug --disable-shared --disable-32bit --with-wdkdir=wdk8 --with-wdfver=1011
         make -j4
         ls -la examples
     - uses: actions/upload-artifact@v4
