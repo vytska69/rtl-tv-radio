@@ -35,7 +35,8 @@ jobs:
         # the configure script cannot handle the space in "Windows Kits"
         mv "wdk/Windows Kits/8.0" wdk8
         ls wdk8/redist/wdf/x64 || true
-        ./autogen.sh --enable-examples-build --disable-debug --disable-shared --with-wdkdir=wdk8 --with-wdfver=1011
+        ./bootstrap.sh
+        ./configure --enable-examples-build --disable-debug --disable-shared --with-wdkdir=wdk8 --with-wdfver=1011
         make -j4
         ls -la examples
     - uses: actions/upload-artifact@v4
