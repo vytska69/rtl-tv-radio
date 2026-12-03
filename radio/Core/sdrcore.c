@@ -396,6 +396,16 @@ struct sdr_ctx {
 	int fm_bw_cur;
 	int bw_settle;           /* spectrum updates to wait after tuning before adapting */
 	firc wch;                /* WFM channel filter at 240k */
+	/* TEF-style FM extras */
+	int eq_on, ims_on, softmute_on;
+#define CMA_N 32
+#define CMA_CENTER (CMA_N - 5)   /* main path near the newest tap: 4 taps for pre-echoes, 27 (113 µs) for later echoes */
+	cf cma_w[CMA_N], cma_x[CMA_N * 2];
+	int cma_pos, cma_active;
+	double cma_pw, cma_jin, cma_jout, cma_hz[8];
+	cf cma_last_byp;
+	double env_m1, env_m2, mp;   /* envelope mean / mean square, multipath 0..1 */
+	double usn_z[4], usn_p, mpx_p, mpx_dc, sm_g;
 	double blend, hc_l, hc_r, hc_a;
 	double nb_avg; int nb_hold;
 	double sam_ph, sam_w, sam_car, sam_dc;
@@ -617,9 +627,18 @@ static void configure(sdr_ctx *c)
 		c->pll_p = 0;
 		c->pll_w = 2 * M_PI * 19000.0 / FS2;
 		c->fm_bw_req = c->bw >= 190000 && c->adaptive_fm ? 0 : c->bw;
-		c->fm_bw_cur = c->fm_bw_req ? c->fm_bw_req : 200000;
-		firc_init(&c->wch, 65, 1, (c->fm_bw_cur / 2.0) / FS2);
+		c->fm_bw_cur = c->fm_bw_req ? c->fm_bw_req : 236000;
+		firc_init(&c->wch, c->fm_bw_cur < 120000 ? 97 : 65, 1, (c->fm_bw_cur / 2.0) / FS2);
 		c->blend = 1;
+		memset(c->cma_w, 0, sizeof c->cma_w);
+		memset(c->cma_x, 0, sizeof c->cma_x);
+		c->cma_w[CMA_CENTER] = 1;
+		c->cma_pos = 0; c->cma_pw = 0; c->cma_jin = 0; c->cma_jout = 0; c->cma_active = 0;
+		memset(c->cma_hz, 0, sizeof c->cma_hz); c->cma_last_byp = 0;
+		c->env_m1 = c->env_m2 = c->mp = 0;
+		memset(c->usn_z, 0, sizeof c->usn_z);
+		c->usn_p = c->mpx_p = c->mpx_dc = 0;
+		c->sm_g = 1;
 		c->pilot_i = 0;
 		double tau = c->deemph_us > 0 ? c->deemph_us * 1e-6 : 0;
 		c->de_a = tau > 0 ? 1 - exp(-1.0 / (AR * tau)) : 1;
@@ -642,16 +661,87 @@ static void wfm_set_bw(sdr_ctx *c, int bw)
 {
 	if (bw == c->fm_bw_cur) return;
 	c->fm_bw_cur = bw;
-	firc_init(&c->wch, 65, 1, (bw / 2.0) / FS2);
+	firc_init(&c->wch, bw < 120000 ? 97 : 65, 1, (bw / 2.0) / FS2);
+}
+
+static float cma_mu = 0.00005f;
+
+/* Constant-modulus equalizer: an FM carrier has a constant envelope, so any amplitude ripple is multipath.
+   A short adaptive FIR (12 taps = 50 µs at 240 kS/s) learns the inverse of the echo channel. */
+static cf cma_eq(sdr_ctx *c, cf x, cf *bypass)
+{
+	*bypass = x;
+	double p = crealf(x * conjf(x));
+	c->cma_pw += (p - c->cma_pw) * 0.0005;
+	if (c->cma_pw < 1e-12) return x;
+	cf xn = x / (float)sqrt(c->cma_pw);
+	c->cma_x[c->cma_pos] = xn;
+	c->cma_x[c->cma_pos + CMA_N] = xn;
+	const cf *b = c->cma_x + c->cma_pos + 1;   /* oldest .. newest */
+	c->cma_pos = (c->cma_pos + 1) % CMA_N;
+	cf y = 0;
+	for (int k = 0; k < CMA_N; k++) y += c->cma_w[k] * b[k];
+	float e = crealf(y * conjf(y)) - 1.0f;
+	const float mu = cma_mu;
+	cf g = mu * e * y;
+	for (int k = 0; k < CMA_N; k++) c->cma_w[k] -= g * conjf(b[k]);
+	if (!isfinite(crealf(c->cma_w[0])) || cabsf(c->cma_w[CMA_CENTER]) > 8) {   /* diverged: start again */
+		memset(c->cma_w, 0, sizeof c->cma_w);
+		c->cma_w[CMA_CENTER] = 1;
+		return x;
+	}
+	/* the equalizer output is delayed by (CMA_N-1-CMA_CENTER) samples; keep the bypass path aligned */
+	*bypass = b[CMA_CENTER];   /* input delayed like the equalizer output */
+	return y;
+}
+
+/* 2nd-order Butterworth high-pass (RBJ), state z[2] */
+static float hp70(double *z, float x)
+{
+	static int init; static double b0, b1, b2, a1, a2;
+	if (!init) {
+		double w0 = 2 * M_PI * 70000.0 / FS2, cs = cos(w0), al = sin(w0) / (2 * 0.7071);
+		double a0 = 1 + al;
+		b0 = (1 + cs) / 2 / a0; b1 = -(1 + cs) / a0; b2 = b0; a1 = -2 * cs / a0; a2 = (1 - al) / a0;
+		init = 1;
+	}
+	double y = b0 * x + z[0];
+	z[0] = b1 * x - a1 * y + z[1];
+	z[1] = b2 * x - a2 * y;
+	return (float)y;
 }
 
 static void demod_wfm(sdr_ctx *c, cf z0)
 {
 	cf z;
-	if (c->fm_bw_cur < 190000) firc_push(&c->wch, z0, &z); else z = z0;
-	cf p = z * conjf(c->last2);
-	c->last2 = z;
-	float mpx = cargf(p) * (float)(FS2 / (2 * M_PI * 75000.0));
+	if (c->fm_bw_cur < 230000) firc_push(&c->wch, z0, &z); else z = z0;
+	/* multipath indicator: amplitude fluctuation of the carrier (~20 ms window) */
+	{
+		double a = cabsf(z);
+		c->env_m1 += (a - c->env_m1) * 0.0002;
+		c->env_m2 += (a * a - c->env_m2) * 0.0002;
+		double v = c->env_m2 - c->env_m1 * c->env_m1;
+		double mp = c->env_m1 > 1e-9 && v > 0 ? sqrt(v) / c->env_m1 : 0;
+		c->mp += (mp - c->mp) * 0.00005;
+	}
+	float mpx;
+	if (c->eq_on) {
+		/* decode both the equalized and the plain path; keep the one with less noise above 70 kHz in the MPX
+		   (a clean FM signal has nothing there), so the equalizer can never make reception worse */
+		cf byp, y = cma_eq(c, z, &byp);
+		float m_eq = cargf(y * conjf(c->last2)) * (float)(FS2 / (2 * M_PI * 75000.0));
+		float m_by = cargf(byp * conjf(c->cma_last_byp)) * (float)(FS2 / (2 * M_PI * 75000.0));
+		c->last2 = y; c->cma_last_byp = byp;
+		float he = hp70(c->cma_hz, hp70(c->cma_hz + 2, m_eq)), hb = hp70(c->cma_hz + 4, hp70(c->cma_hz + 6, m_by));
+		c->cma_jout += (he * he - c->cma_jout) * 0.0001;
+		c->cma_jin += (hb * hb - c->cma_jin) * 0.0001;
+		if (c->cma_active ? c->cma_jout > c->cma_jin * 1.0 : c->cma_jout < c->cma_jin * 0.95) c->cma_active = !c->cma_active;
+		mpx = c->cma_active ? m_eq : m_by;
+	} else {
+		cf p = z * conjf(c->last2);
+		c->last2 = z;
+		mpx = cargf(p) * (float)(FS2 / (2 * M_PI * 75000.0));
+	}
 	{
 		static FILE *dump; static int checked;
 		if (!checked) { checked = 1; const char *d = getenv("SDR_DUMP_MPX"); if (d) dump = fopen(d, "wb"); }
@@ -669,13 +759,23 @@ static void demod_wfm(sdr_ctx *c, cf z0)
 	if (c->pll_p > 2 * M_PI) c->pll_p -= 2 * M_PI;
 	float dsb = mpx * (float)(-2 * sin(2 * c->pll_p));
 	rds_sample(&c->rds, mpx);
+	/* USN (noise above 70 kHz in the MPX) and carrier offset */
+	{
+		float h = hp70(c->usn_z + 2, hp70(c->usn_z, mpx));
+		c->usn_p += (h * h - c->usn_p) * 0.0002;
+		c->mpx_p += (mpx * mpx - c->mpx_p) * 0.0002;
+		c->mpx_dc += (mpx - c->mpx_dc) * 0.00002;
+	}
 	float m, sd;
 	int got = firr_push(&c->mono, mpx, &m);
 	int got2 = firr_push(&c->stereo, dsb, &sd);
 	if (!got || !got2) return;
 	int stereo = c->stereo_on && fabs(c->pilot_i) > 0.015;
-	/* stereo blend: full stereo above 32 dB SNR, mono below 20 dB */
-	double target = stereo ? (c->adaptive_fm ? fmin(1, fmax(0, (c->snr_db - 20) / 12)) : 1) : 0;
+	/* effective quality: with iMS, multipath counts as lost signal-to-noise */
+	double q = c->snr_db - (c->ims_on ? c->mp * 100 * 0.8 : 0);
+	int adapt = c->adaptive_fm || c->ims_on;
+	/* stereo blend: full stereo above 32 dB, mono below 20 dB */
+	double target = stereo ? (adapt ? fmin(1, fmax(0, (q - 20) / 12)) : 1) : 0;
 	c->blend += (target - c->blend) * 0.0005;
 	float k = (float)c->blend;
 	float l = m + k * sd, r = m - k * sd;
@@ -683,8 +783,8 @@ static void demod_wfm(sdr_ctx *c, cf z0)
 	c->de_r += (r - c->de_r) * c->de_a;
 	/* adaptive high-cut: no cut above 35 dB, down to 3 kHz at 12 dB */
 	float ol = (float)c->de_l, orr = (float)c->de_r;
-	if (c->adaptive_fm && c->snr_db < 35) {
-		double fc = 3000 + (15000 - 3000) * fmin(1, fmax(0, (c->snr_db - 12) / 23));
+	if (adapt && q < 35) {
+		double fc = 3000 + (15000 - 3000) * fmin(1, fmax(0, (q - 12) / 23));
 		double a = 1 - exp(-2 * M_PI * fc / AR);
 		c->hc_a += (a - c->hc_a) * 0.001;
 		c->hc_l += (ol - c->hc_l) * c->hc_a;
@@ -693,7 +793,11 @@ static void demod_wfm(sdr_ctx *c, cf z0)
 	} else {
 		c->hc_l = ol; c->hc_r = orr; c->hc_a = 1;
 	}
-	audio_push(c, ol * 0.45f, orr * 0.45f);
+	/* soft mute: up to -20 dB below 16 dB quality */
+	double smt = c->softmute_on ? fmin(1, fmax(0.1, (c->snr_db - 4) / 12)) : 1;
+	c->sm_g += (smt - c->sm_g) * 0.0005;
+	float g = 0.45f * (float)c->sm_g;
+	audio_push(c, ol * g, orr * g);
 }
 
 /* STFT spectral subtraction, 512-point frames, hop 256, sqrt-Hann windows. Returns delayed sample. */
@@ -840,7 +944,9 @@ static void spectrum_update(sdr_ctx *c)
 	c->snr_db = pk - noise;
 	if (c->bw_settle > 0) c->bw_settle--;
 	else if (c->mode == SDR_WFM && c->adaptive_fm && c->fm_bw_req == 0) {
-		int want = c->snr_db > 32 ? 200000 : c->snr_db > 24 ? 150000 : c->snr_db > 16 ? 110000 : 80000;
+		/* TEF6686-like steps: wide for clean signals, narrower as the signal-to-noise drops */
+		double q = c->snr_db - (c->ims_on ? c->mp * 100 * 0.5 : 0);
+		int want = q > 34 ? 236000 : q > 30 ? 200000 : q > 26 ? 168000 : q > 22 ? 133000 : q > 18 ? 114000 : q > 14 ? 97000 : q > 10 ? 84000 : 72000;
 		/* hysteresis: only move one step when clearly past the threshold */
 		if (want != c->fm_bw_cur) {
 			static int cnt;
@@ -1019,7 +1125,7 @@ void sdr_tune(sdr_ctx *c, uint32_t f)
 		rds_reset(&c->rds);
 		c->rds.last_hit_type = -1;
 		c->pilot_i = 0;
-		if (c->fm_bw_req == 0) wfm_set_bw(c, 200000); /* start wide, adapt once the signal is measured */
+		if (c->fm_bw_req == 0) wfm_set_bw(c, 236000); /* start wide, adapt once the signal is measured */
 	}
 	c->bw_settle = 10;
 	c->spec_valid = 0;
@@ -1076,6 +1182,10 @@ void sdr_set_adaptive_fm(sdr_ctx *c, int on)
 
 int sdr_fm_bandwidth(sdr_ctx *c) { return c->fm_bw_cur; }
 
+void sdr_set_fm_eq(sdr_ctx *c, int on) { pthread_mutex_lock(&c->lk); c->eq_on = on; pthread_mutex_unlock(&c->lk); }
+void sdr_set_fm_ims(sdr_ctx *c, int on) { pthread_mutex_lock(&c->lk); c->ims_on = on; pthread_mutex_unlock(&c->lk); }
+void sdr_set_softmute(sdr_ctx *c, int on) { pthread_mutex_lock(&c->lk); c->softmute_on = on; pthread_mutex_unlock(&c->lk); }
+
 static const int gain_table[] = {0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297, 328, 338, 364, 372, 386, 402, 421, 434, 439, 445, 480, 496};
 
 int sdr_optimize_gain(sdr_ctx *c, volatile int *cancel)
@@ -1119,6 +1229,12 @@ void sdr_get_status(sdr_ctx *c, sdr_status *s)
 	s->overload = c->overload;
 	s->freq = c->freq;
 	s->mode = c->mode;
+	s->fm_bw = c->fm_bw_cur;
+	if (c->mode == SDR_WFM) {
+		s->multipath = fmin(100, c->mp * 100 * 2);       /* scaled so a clean carrier reads ~0, heavy multipath ~100 */
+		s->usn = c->mpx_p > 1e-9 ? fmin(100, 100 * sqrt(c->usn_p / c->mpx_p) * 3) : 0;
+		s->offset_khz = c->mpx_dc * 75.0;
+	}
 	pthread_mutex_unlock(&c->lk);
 }
 

@@ -34,20 +34,24 @@ JNIEXPORT void JNICALL FN(setNoiseReduction)(JNIEnv *env, jclass cls, jlong c, j
 JNIEXPORT void JNICALL FN(setNoiseBlanker)(JNIEnv *env, jclass cls, jlong c, jboolean on) { (void)env; (void)cls; sdr_set_noise_blanker(CTX(c), on); }
 JNIEXPORT void JNICALL FN(setSyncAm)(JNIEnv *env, jclass cls, jlong c, jboolean on) { (void)env; (void)cls; sdr_set_sync_am(CTX(c), on); }
 JNIEXPORT void JNICALL FN(setAdaptiveFm)(JNIEnv *env, jclass cls, jlong c, jboolean on) { (void)env; (void)cls; sdr_set_adaptive_fm(CTX(c), on); }
+JNIEXPORT void JNICALL FN(setFmEq)(JNIEnv *env, jclass cls, jlong c, jboolean on) { (void)env; (void)cls; sdr_set_fm_eq(CTX(c), on); }
+JNIEXPORT void JNICALL FN(setFmIms)(JNIEnv *env, jclass cls, jlong c, jboolean on) { (void)env; (void)cls; sdr_set_fm_ims(CTX(c), on); }
+JNIEXPORT void JNICALL FN(setSoftmute)(JNIEnv *env, jclass cls, jlong c, jboolean on) { (void)env; (void)cls; sdr_set_softmute(CTX(c), on); }
 JNIEXPORT jint JNICALL FN(fmBandwidth)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; return sdr_fm_bandwidth(CTX(c)); }
 JNIEXPORT void JNICALL FN(cancel)(JNIEnv *env, jclass cls) { (void)env; (void)cls; g_cancel = 1; }
 JNIEXPORT jint JNICALL FN(optimizeGain)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; g_cancel = 0; return sdr_optimize_gain(CTX(c), &g_cancel); }
 
-/* {level dB, snr dB, noise dB, stereo, squelch open, overload, freq, mode} */
+/* {level dB, snr dB, noise dB, stereo, squelch open, overload, freq, mode, multipath %, usn %, offset kHz, fm bw} */
 JNIEXPORT jdoubleArray JNICALL FN(status)(JNIEnv *env, jclass cls, jlong c)
 {
 	(void)cls;
 	sdr_status s;
 	memset(&s, 0, sizeof s);
 	sdr_get_status(CTX(c), &s);
-	jdouble v[8] = {s.level_db, s.snr_db, s.noise_db, s.stereo, s.squelch_open, s.overload, (double)s.freq, s.mode};
-	jdoubleArray a = (*env)->NewDoubleArray(env, 8);
-	(*env)->SetDoubleArrayRegion(env, a, 0, 8, v);
+	jdouble v[12] = {s.level_db, s.snr_db, s.noise_db, s.stereo, s.squelch_open, s.overload, (double)s.freq, s.mode,
+		s.multipath, s.usn, s.offset_khz, s.fm_bw};
+	jdoubleArray a = (*env)->NewDoubleArray(env, 12);
+	(*env)->SetDoubleArrayRegion(env, a, 0, 12, v);
 	return a;
 }
 

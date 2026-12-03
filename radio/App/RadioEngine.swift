@@ -31,6 +31,9 @@ final class RadioEngine: ObservableObject {
     @Published var nrLevel: Int = UserDefaults.standard.integer(forKey: "nrLevel") { didSet { UserDefaults.standard.set(nrLevel, forKey: "nrLevel"); applyDSP() } }
     @Published var noiseBlanker: Bool = UserDefaults.standard.bool(forKey: "nbOn") { didSet { UserDefaults.standard.set(noiseBlanker, forKey: "nbOn"); applyDSP() } }
     @Published var syncAM: Bool = UserDefaults.standard.object(forKey: "samOn") as? Bool ?? true { didSet { UserDefaults.standard.set(syncAM, forKey: "samOn"); applyDSP() } }
+    @Published var fmEQ: Bool = UserDefaults.standard.object(forKey: "fmEQ") as? Bool ?? true { didSet { UserDefaults.standard.set(fmEQ, forKey: "fmEQ"); applyDSP() } }
+    @Published var fmIMS: Bool = UserDefaults.standard.object(forKey: "fmIMS") as? Bool ?? true { didSet { UserDefaults.standard.set(fmIMS, forKey: "fmIMS"); applyDSP() } }
+    @Published var softMute: Bool = UserDefaults.standard.bool(forKey: "softMute") { didSet { UserDefaults.standard.set(softMute, forKey: "softMute"); applyDSP() } }
     @Published var adaptiveFM: Bool = UserDefaults.standard.object(forKey: "adaptiveFM") as? Bool ?? true { didSet { UserDefaults.standard.set(adaptiveFM, forKey: "adaptiveFM"); applyDSP() } }
     /// Fast-changing values live in a separate model so only the small views that show them redraw
     /// (redrawing the whole window several times a second made the VoiceOver cursor jump).
@@ -90,6 +93,10 @@ final class RadioEngine: ObservableObject {
         guard !started else { return }
         started = true
         if bandwidth == 0 { bandwidth = mode.defaultBandwidth }
+        // bandwidth lists changed (TEF-style FM steps): snap an old saved value to the nearest one
+        if !mode.bandwidths.contains(bandwidth) {
+            bandwidth = mode.bandwidths.min(by: { abs($0 - bandwidth) < abs($1 - bandwidth) }) ?? mode.defaultBandwidth
+        }
         if let d = try? Data(contentsOf: supportDir.appendingPathComponent("memories.json")),
            let m = try? JSONDecoder().decode([Memory].self, from: d) { memories = m }
         if let d = try? Data(contentsOf: supportDir.appendingPathComponent("fm.json")),
@@ -177,9 +184,12 @@ final class RadioEngine: ObservableObject {
     func applyDeemph() { let d = UserDefaults.standard.object(forKey: "deemph") as? Int ?? 50; be.q.async { if let c = self.be.ctx { sdr_set_deemphasis(c, Int32(d)) } } }
 
     func applyDSP() {
-        let nr = nrLevel, nb = noiseBlanker, sam = syncAM, afm = adaptiveFM
+        let nr = nrLevel, nb = noiseBlanker, sam = syncAM, afm = adaptiveFM, eq = fmEQ, ims = fmIMS, sm = softMute
         be.q.async {
             guard let c = self.be.ctx else { return }
+            sdr_set_fm_eq(c, eq ? 1 : 0)
+            sdr_set_fm_ims(c, ims ? 1 : 0)
+            sdr_set_softmute(c, sm ? 1 : 0)
             sdr_set_noise_reduction(c, Int32(nr))
             sdr_set_noise_blanker(c, nb ? 1 : 0)
             sdr_set_sync_am(c, sam ? 1 : 0)
@@ -285,7 +295,8 @@ final class RadioEngine: ObservableObject {
             var sp = [Float](repeating: -120, count: 512)
             let n = sdr_get_spectrum(c, &sp, 512, nil)
             let fmbw = Int(sdr_fm_bandwidth(c))
-            let st = RadioStatus(level: s.level_db, snr: s.snr_db, stereo: s.stereo != 0, squelchOpen: s.squelch_open != 0, overload: s.overload != 0)
+            let st = RadioStatus(level: s.level_db, snr: s.snr_db, stereo: s.stereo != 0, squelchOpen: s.squelch_open != 0, overload: s.overload != 0,
+                                 multipath: s.multipath, usn: s.usn, offsetKHz: s.offset_khz)
             var info = RDSInfo()
             info.synced = r.synced != 0
             info.pi = r.pi
@@ -350,6 +361,9 @@ final class RadioEngine: ObservableObject {
         }
         if status.snr < 6 { parts.append(tr("no signal")) }
         else { parts.append(trf("signal %@ dB", String(format: "%.0f", status.snr))) }
+        if mode == .wfm && status.snr >= 6 {
+            parts.append(trf("multipath %d percent, noise %d percent", Int(status.multipath.rounded()), Int(status.usn.rounded())))
+        }
         if mode == .wfm && !rds.rt.isEmpty { parts.append(rds.rt) }
         return parts.joined(separator: ", ")
     }

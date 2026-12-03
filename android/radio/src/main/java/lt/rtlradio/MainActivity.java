@@ -240,6 +240,9 @@ public class MainActivity extends Activity implements Radio.Listener {
         l.addView(btnWide(R.string.optimize_gain, () -> r.optimizeGain()));
         l.addView(check(R.string.stereo, r.stereoOn(), v -> { p.edit().putBoolean("stereo", v).apply(); r.applyAll(); }));
         l.addView(check(R.string.adaptive_fm, r.adaptiveFm(), v -> { p.edit().putBoolean("adaptiveFm", v).apply(); r.applyAll(); }));
+        l.addView(check(R.string.fm_eq, r.fmEq(), v -> { p.edit().putBoolean("fmEq", v).apply(); r.applyAll(); }));
+        l.addView(check(R.string.fm_ims, r.fmIms(), v -> { p.edit().putBoolean("fmIms", v).apply(); r.applyAll(); }));
+        l.addView(check(R.string.soft_mute, r.softMute(), v -> { p.edit().putBoolean("softMute", v).apply(); r.applyAll(); }));
         l.addView(check(R.string.noise_blanker, r.nb(), v -> { p.edit().putBoolean("nb", v).apply(); r.applyAll(); }));
         l.addView(check(R.string.sync_am, r.sam(), v -> { p.edit().putBoolean("sam", v).apply(); r.applyAll(); }));
         Spinner nr = spinner(R.string.noise_reduction, new String[]{
@@ -337,7 +340,10 @@ public class MainActivity extends Activity implements Radio.Listener {
         if (!ft.equals(lastFreqText)) { freqView.setText(ft); lastFreqText = ft; }
         String info = r.deviceState == Radio.DeviceState.READY
             ? getString(R.string.signal_fmt, Math.round(r.snr)) + (r.mode == Native.WFM && r.stereo ? ", " + getString(R.string.stereo) : "")
-              + (r.overload ? ", " + getString(R.string.overload) : "") + (r.ptyName.isEmpty() ? "" : "\n" + r.ptyName)
+              + (r.overload ? ", " + getString(R.string.overload) : "")
+              + (r.mode == Native.WFM && r.snr >= 6 ? "\n" + getString(R.string.fm_quality_fmt, Math.round(r.multipath), Math.round(r.usn),
+                    String.format(Locale.US, "%+.1f", r.offsetKhz), Band.formatBw(r.fmBwNow)) : "")
+              + (r.ptyName.isEmpty() ? "" : "\n" + r.ptyName)
               + (r.rt.isEmpty() ? "" : "\n" + r.rt) + "\n" + Band.bandName(r.freq)
             : "";
         if (!info.equals(lastInfo)) { infoView.setText(info); lastInfo = info; }

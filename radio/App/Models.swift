@@ -6,7 +6,8 @@ enum Mode: Int, CaseIterable, Identifiable, Codable {
     var label: String { ["WFM", "NFM", "AM", "USB", "LSB", "CW"][rawValue] }
     var bandwidths: [Int] {
         switch self {
-        case .wfm: return [200_000, 150_000, 110_000, 80_000]
+        // TEF6686-style steps (the widest = automatic when adaptive FM is on)
+        case .wfm: return [236_000, 217_000, 200_000, 184_000, 168_000, 151_000, 133_000, 114_000, 97_000, 84_000, 72_000, 64_000, 56_000]
         case .nfm: return [6_250, 12_500, 25_000]
         case .am: return [3_000, 6_000, 9_000, 10_000]
         case .usb, .lsb: return [1_800, 2_400, 2_700, 3_000]
@@ -80,6 +81,9 @@ struct RadioStatus: Equatable {
     var stereo = false
     var squelchOpen = true
     var overload = false
+    var multipath = 0.0
+    var usn = 0.0
+    var offsetKHz = 0.0
 }
 
 struct FMStation: Identifiable, Hashable, Codable {

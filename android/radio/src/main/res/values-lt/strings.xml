@@ -65,4 +65,8 @@
     <string name="gain_set">Stiprinimas nustatytas: %1$s dB</string>
     <string name="saved">Išsaugota</string>
     <string name="deleted">Ištrinta</string>
+    <string name="fm_eq">EQ (daugiakelio sklidimo ekvalaizeris, naudojamas tik kai garsas švaresnis)</string>
+    <string name="fm_ims">iMS (daugiakelio slopinimas: esant atspindžiams mono ir mažiau aukštų dažnių)</string>
+    <string name="soft_mute">Švelnus nutildymas</string>
+    <string name="fm_quality_fmt">daugiakelis %1$d %%, USN %2$d %%, poslinkis %3$s kHz, juosta %4$s</string>
 </resources>

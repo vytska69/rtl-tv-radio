@@ -81,6 +81,9 @@ final class Radio {
         freq = prefs.getLong("freq", 100_000_000L);
         mode = prefs.getInt("mode", Native.WFM);
         bw = prefs.getInt("bw", Band.DEFAULT_BW[mode]);
+        boolean okBw = false;
+        for (int b : Band.BANDWIDTHS[mode]) if (b == bw) okBw = true;
+        if (!okBw) bw = Band.DEFAULT_BW[mode];
         step = prefs.getInt("step", Band.stepFor(freq, mode));
         load("memories.json", memories, true);
         load("stations.json", stations, false);
@@ -108,16 +111,23 @@ final class Radio {
     boolean nb() { return prefs.getBoolean("nb", false); }
     boolean sam() { return prefs.getBoolean("sam", false); }
     boolean adaptiveFm() { return prefs.getBoolean("adaptiveFm", true); }
+    boolean fmEq() { return prefs.getBoolean("fmEq", true); }
+    boolean fmIms() { return prefs.getBoolean("fmIms", true); }
+    boolean softMute() { return prefs.getBoolean("softMute", false); }
+    double multipath, usn, offsetKhz;
+    int fmBwNow;
 
     void applyAll() {
         int g = gainAuto() ? -1 : Math.round(gainDb() * 10);
         float v = volume(); boolean b = bias(); int p = ppm(); double sq = squelch(); boolean st = stereoOn(); int de = deemph();
         int n = nr(); boolean nbOn = nb(), samOn = sam(), afm = adaptiveFm(); boolean m = muted;
+        boolean eq = fmEq(), ims = fmIms(), sm = softMute();
         worker.execute(() -> {
             if (h == 0) return;
             Native.setGain(h, g); Native.setBias(h, b); Native.setPpm(h, p); Native.setVolume(h, v); Native.setMuted(h, m);
             Native.setSquelch(h, sq); Native.setStereo(h, st); Native.setDeemphasis(h, de);
             Native.setNoiseReduction(h, n); Native.setNoiseBlanker(h, nbOn); Native.setSyncAm(h, samOn); Native.setAdaptiveFm(h, afm);
+            Native.setFmEq(h, eq); Native.setFmIms(h, ims); Native.setSoftmute(h, sm);
         });
     }
 
@@ -275,6 +285,7 @@ final class Radio {
             String r = Native.rds(hh);
             ui.post(() -> {
                 level = s[0]; snr = s[1]; stereo = s[3] > 0; overload = s[5] > 0;
+                if (s.length >= 12) { multipath = s[8]; usn = s[9]; offsetKhz = s[10]; fmBwNow = (int) s[11]; }
                 try {
                     JSONObject o = new JSONObject(r);
                     rdsSynced = o.optInt("synced") > 0;
@@ -298,6 +309,8 @@ final class Radio {
         b.append(". ").append(str(R.string.signal_fmt, Math.round(snr)));
         if (mode == Native.WFM && stereo) b.append(", ").append(str(R.string.stereo));
         if (overload) b.append(", ").append(str(R.string.overload));
+        if (mode == Native.WFM && snr >= 6) b.append(", ").append(str(R.string.fm_quality_fmt, Math.round(multipath), Math.round(usn),
+            String.format(Locale.US, "%+.1f", offsetKhz), Band.formatBw(fmBwNow)));
         if (!ptyName.isEmpty()) b.append(". ").append(ptyName);
         if (!rt.isEmpty()) b.append(". ").append(rt);
         return b.toString();

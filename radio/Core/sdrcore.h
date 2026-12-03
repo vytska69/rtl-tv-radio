@@ -25,6 +25,11 @@ typedef struct {
 	int overload;        /* ADC clipping seen */
 	uint32_t freq;
 	int mode;
+	/* FM quality readings (TEF6686 style) */
+	double multipath;    /* 0..100 %: amplitude fluctuation of the FM carrier (WAM) */
+	double usn;          /* 0..100 %: ultrasonic noise in the MPX above 70 kHz */
+	double offset_khz;   /* carrier offset from the tuned frequency */
+	int fm_bw;           /* current FM IF bandwidth, Hz */
 } sdr_status;
 
 typedef struct {
@@ -68,6 +73,9 @@ void sdr_set_noise_reduction(sdr_ctx *c, int level);   /* 0 off .. 3 high (AM/SS
 void sdr_set_noise_blanker(sdr_ctx *c, int on);        /* impulse noise blanker (AM/SSB/NFM/CW) */
 void sdr_set_sync_am(sdr_ctx *c, int on);              /* synchronous AM detector */
 void sdr_set_adaptive_fm(sdr_ctx *c, int on);          /* FM: auto bandwidth, stereo blend, high-cut */
+void sdr_set_fm_eq(sdr_ctx *c, int on);                /* FM: adaptive channel equalizer (CMA) against multipath */
+void sdr_set_fm_ims(sdr_ctx *c, int on);               /* FM: multipath-driven stereo blend and high-cut */
+void sdr_set_softmute(sdr_ctx *c, int on);             /* FM: lower the volume of noisy, weak signals */
 int sdr_fm_bandwidth(sdr_ctx *c);                      /* current WFM IF bandwidth, Hz */
 /* blocking: try tuner gains and keep the one with the best SNR (penalising overload); returns tenths of dB */
 int sdr_optimize_gain(sdr_ctx *c, volatile int *cancel);

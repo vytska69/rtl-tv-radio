@@ -269,6 +269,12 @@ struct DSPPanel: View {
                     LiveBandwidth(live: r.live)
                         .opacity(r.adaptiveFM && r.bandwidth >= 190_000 ? 1 : 0)
                         .accessibilityHidden(!(r.adaptiveFM && r.bandwidth >= 190_000))
+                    Toggle(tr("EQ (multipath equalizer)"), isOn: $r.fmEQ)
+                        .help(tr("Adaptive channel equalizer: cancels echoes (multipath). Used only when it makes the sound cleaner."))
+                    Toggle(tr("iMS (multipath suppression)"), isOn: $r.fmIMS)
+                        .help(tr("With multipath, blends to mono and cuts treble, like the TEF6686 iMS."))
+                    Toggle(tr("Soft mute"), isOn: $r.softMute)
+                    LiveFMQuality(live: r.live)
                 } else {
                     Picker(tr("Noise reduction"), selection: $r.nrLevel) {
                         Text(tr("Off")).tag(0); Text(tr("Low")).tag(1); Text(tr("Medium")).tag(2); Text(tr("High")).tag(3)
@@ -793,6 +799,16 @@ struct LivePS: View {
     var body: some View {
         Text(wfm ? live.rds.ps : "").bold()
             .accessibilityHidden(!wfm || live.rds.ps.isEmpty)
+    }
+}
+
+/// TEF-style readings: multipath (WAM), ultrasonic noise (USN), frequency offset
+struct LiveFMQuality: View {
+    @ObservedObject var live: LiveModel
+    var body: some View {
+        let s = live.status
+        Text(trf("Multipath %d %%, USN %d %%, offset %@ kHz", Int(s.multipath.rounded()), Int(s.usn.rounded()), String(format: "%+.1f", s.offsetKHz)))
+            .foregroundStyle(.secondary).monospacedDigit()
     }
 }
 

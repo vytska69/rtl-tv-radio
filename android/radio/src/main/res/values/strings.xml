@@ -65,4 +65,8 @@
     <string name="gain_set">Gain set to %1$s dB</string>
     <string name="saved">Saved</string>
     <string name="deleted">Deleted</string>
+    <string name="fm_eq">EQ (multipath equalizer, used only when it makes the sound cleaner)</string>
+    <string name="fm_ims">iMS (multipath suppression: mono and treble cut with echoes)</string>
+    <string name="soft_mute">Soft mute</string>
+    <string name="fm_quality_fmt">multipath %1$d %%, USN %2$d %%, offset %3$s kHz, bandwidth %4$s</string>
 </resources>

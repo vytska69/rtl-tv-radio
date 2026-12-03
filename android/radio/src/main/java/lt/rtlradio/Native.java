@@ -27,10 +27,13 @@ final class Native {
     static native void setSyncAm(long c, boolean on);
     static native void setAdaptiveFm(long c, boolean on);
     static native int fmBandwidth(long c);
+    static native void setFmEq(long c, boolean on);
+    static native void setFmIms(long c, boolean on);
+    static native void setSoftmute(long c, boolean on);
     static native void cancel();
     static native boolean cancelled();
     static native int optimizeGain(long c);
-    /** {level dB, snr dB, noise dB, stereo, squelch open, overload, freq, mode} */
+    /** {level dB, snr dB, noise dB, stereo, squelch open, overload, freq, mode, multipath %, USN %, offset kHz, FM bandwidth} */
     static native double[] status(long c);
     static native String rds(long c);
     /** blocking; geom[0] = first bin Hz, geom[1] = bin width Hz */
