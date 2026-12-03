@@ -72,23 +72,29 @@ JNIEXPORT void JNICALL FN(setGain)(JNIEnv *env, jclass cls, jlong c, jint g) { (
 JNIEXPORT void JNICALL FN(setBias)(JNIEnv *env, jclass cls, jlong c, jboolean on) { (void)env; (void)cls; dvb_set_bias_tee(CTX(c), on ? 1 : 0); }
 JNIEXPORT jboolean JNICALL FN(tune)(JNIEnv *env, jclass cls, jlong c, jint f, jint bw, jint t) { (void)env; (void)cls; return dvb_tune(CTX(c), (uint32_t)f, (uint32_t)bw, t) == 1; }
 /* ---- signal boost: profile = double[18] (14 knobs as in dvb_tuning, then cnr/per before, cnr/per after) ---- */
+/* profile array: DVB_TUNING_NKNOBS knobs, then cnr/per before, cnr/per after (old profiles: 14 knobs) */
 static void arr_to_tuning(JNIEnv *env, jdoubleArray a, dvb_tuning *t)
 {
 	memset(t, 0, sizeof *t);
-	jdouble v[18];
-	(*env)->GetDoubleArrayRegion(env, a, 0, 18, v);
+	t->inc = 1; t->cci = 1; t->aci = 1; t->lg3 = 0x18;
+	int n = (*env)->GetArrayLength(env, a);
+	int nk = n >= DVB_TUNING_NKNOBS + 4 ? DVB_TUNING_NKNOBS : 14;
+	jdouble v[DVB_TUNING_NKNOBS + 4];
+	if (n < nk + 4) return;
+	(*env)->GetDoubleArrayRegion(env, a, 0, nk + 4, v);
 	int *p = &t->lna;
-	for (int i = 0; i < 14; i++) p[i] = (int)v[i];
-	t->cnr_before = v[14]; t->per_before = v[15]; t->cnr_after = v[16]; t->per_after = v[17];
+	for (int i = 0; i < nk; i++) p[i] = (int)v[i];
+	t->cnr_before = v[nk]; t->per_before = v[nk + 1]; t->cnr_after = v[nk + 2]; t->per_after = v[nk + 3];
 	t->valid = 1;
 }
 static void tuning_to_arr(JNIEnv *env, const dvb_tuning *t, jdoubleArray a)
 {
-	jdouble v[18];
+	jdouble v[DVB_TUNING_NKNOBS + 4];
 	const int *p = &t->lna;
-	for (int i = 0; i < 14; i++) v[i] = p[i];
-	v[14] = t->cnr_before; v[15] = t->per_before; v[16] = t->cnr_after; v[17] = t->per_after;
-	(*env)->SetDoubleArrayRegion(env, a, 0, 18, v);
+	for (int i = 0; i < DVB_TUNING_NKNOBS; i++) v[i] = p[i];
+	v[DVB_TUNING_NKNOBS] = t->cnr_before; v[DVB_TUNING_NKNOBS + 1] = t->per_before;
+	v[DVB_TUNING_NKNOBS + 2] = t->cnr_after; v[DVB_TUNING_NKNOBS + 3] = t->per_after;
+	(*env)->SetDoubleArrayRegion(env, a, 0, DVB_TUNING_NKNOBS + 4, v);
 }
 JNIEXPORT void JNICALL FN(setTuning)(JNIEnv *env, jclass cls, jlong c, jdoubleArray a)
 {

@@ -96,9 +96,10 @@ int dvb_network_muxes(dvb_ctx *c, uint32_t *freq, uint32_t *bw, int max);
 typedef struct {
 	int valid;
 	int lna, mix, vga, lo, lpf, filtcal, hpf, filtgain, imrph, imrgn, dagc, trkp, trki, crthd;
+	int inc, cci, aci, lg3;   /* impulse-noise / co-channel / adjacent-channel cancellers, AAGC loop gain 3 */
 	double cnr_before, per_before, cnr_after, per_after;
 } dvb_tuning;
-#define DVB_TUNING_NKNOBS 14
+#define DVB_TUNING_NKNOBS 18
 /* settings used by the following dvb_tune() calls; NULL or !valid = normal settings (user gain) */
 void dvb_set_tuning(dvb_ctx *c, const dvb_tuning *t);
 typedef void (*dvb_boost_cb)(void *user, int percent);

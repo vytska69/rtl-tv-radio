@@ -382,11 +382,13 @@ final class TVEngine: ObservableObject {
         var p: [UInt32: dvb_tuning] = [:]
         for (k, v) in dict {
             guard let f = UInt32(k), v.count >= 18 else { continue }
+            let nk = v.count >= Int(DVB_TUNING_NKNOBS) + 4 ? Int(DVB_TUNING_NKNOBS) : 14   // old profiles: 14 knobs
             var t = dvb_tuning()
+            t.inc = 1; t.cci = 1; t.aci = 1; t.lg3 = 0x18
             withUnsafeMutablePointer(to: &t.lna) { ptr in
-                for i in 0..<14 { ptr[i] = Int32(v[i]) }
+                for i in 0..<nk { ptr[i] = Int32(v[i]) }
             }
-            t.cnr_before = v[14]; t.per_before = v[15]; t.cnr_after = v[16]; t.per_after = v[17]
+            t.cnr_before = v[nk]; t.per_before = v[nk + 1]; t.cnr_after = v[nk + 2]; t.per_after = v[nk + 3]
             t.valid = 1
             p[f] = t
         }
@@ -398,7 +400,7 @@ final class TVEngine: ObservableObject {
         var dict: [String: [Double]] = [:]
         for (f, t0) in p {
             var t = t0
-            var v: [Double] = withUnsafeMutablePointer(to: &t.lna) { ptr in (0..<14).map { Double(ptr[$0]) } }
+            var v: [Double] = withUnsafeMutablePointer(to: &t.lna) { ptr in (0..<Int(DVB_TUNING_NKNOBS)).map { Double(ptr[$0]) } }
             v += [t.cnr_before, t.per_before, t.cnr_after, t.per_after]
             dict[String(f)] = v
         }

@@ -158,6 +158,7 @@ struct dvb_ctx {
 	int nnetts;
 	pthread_mutex_t net_lk;
 	int user_gain;
+	int known_mode_gi;  /* FFT mode + guard interval seen on a locked multiplex (-1 unknown) */
 	int def0a;          /* tuner reg 0x0a after init (filter calibration) */
 	dvb_tuning tun;
 };
@@ -1020,6 +1021,7 @@ dvb_ctx *dvb_open(int index, int gain, int bias, char *err, size_t errlen)
 	pthread_mutex_init(&c->rx_lk, NULL);
 	pthread_mutex_init(&c->out_lk, NULL);
 	pthread_mutex_init(&c->net_lk, NULL);
+	c->known_mode_gi = -1;
 	c->sel_sid = -1;
 	c->discard = 1;
 	memset(c->last_cc, 0xff, sizeof c->last_cc);
@@ -1113,6 +1115,9 @@ static int fsm(dvb_ctx *c)
 }
 
 static void tun_apply_locked(dvb_ctx *c);
+static int drd_ok_mode(int m) { return m >= 0 && m <= 7; }
+/* is the mode preset active (then the read-back mode is ours, not detected) */
+static int drd_preset(dvb_ctx *c) { pthread_mutex_lock(&c->usb_lk); int v = drd(c, 0x15f) & 1; pthread_mutex_unlock(&c->usb_lk); return v; }
 
 int dvb_tune(dvb_ctx *c, uint32_t freq, uint32_t bw, int timeout_ms)
 {
@@ -1132,6 +1137,7 @@ int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int 
 		rtlsdr_set_tuner_bandwidth(c->dev, bw);
 		c->cur_bw = bw;
 	}
+	dwr(c, 0x15f, (uint8_t)(drd(c, 0x15f) & ~1));   /* automatic mode detection first */
 	int r = rtlsdr_set_center_freq(c->dev, (uint32_t)((int64_t)freq + lo_off));
 	rtlsdr_set_i2c_repeater(c->dev, 0);
 	demod_set_frontend(c, bw, lo_off);
@@ -1139,11 +1145,38 @@ int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int 
 	pthread_mutex_unlock(&c->usb_lk);
 	c->cur_freq = freq;
 
-	int locked = 0;
+	int locked = 0, st = 0;
 	if (r >= 0) {
 		for (int t = 0; t < timeout_ms; t += 50) {
 			usleep(50000);
-			if (fsm(c) == 11) { locked = 1; break; }
+			st = fsm(c);
+			if (st == 11) { locked = 1; break; }
+		}
+		/* Weak signal: the automatic FFT-mode / guard-interval detection is usually what fails.
+		   All multiplexes of a network use the same mode, so preset the one seen on a strong multiplex
+		   (datasheet: dis_auto_scan page 1 0x5F bit 0, pset_mode_gi bits 3:1) and try again. */
+		if (!locked && c->known_mode_gi >= 0 && timeout_ms >= 1000) {
+			pthread_mutex_lock(&c->usb_lk);
+			dwr(c, 0x15f, (uint8_t)(((c->known_mode_gi & 7) << 1) | 1));
+			fwr(c, SOFT_RST, 1);
+			fwr(c, SOFT_RST, 0);
+			pthread_mutex_unlock(&c->usb_lk);
+			for (int t = 0; t < timeout_ms; t += 50) {
+				usleep(50000);
+				if (fsm(c) == 11) { locked = 1; break; }
+			}
+			if (!locked) {
+				/* back to automatic detection (maybe this multiplex uses another mode) */
+				pthread_mutex_lock(&c->usb_lk);
+				dwr(c, 0x15f, (uint8_t)(drd(c, 0x15f) & ~1));
+				pthread_mutex_unlock(&c->usb_lk);
+			}
+		}
+		if (locked) {
+			pthread_mutex_lock(&c->usb_lk);
+			int m = drd(c, 0x351) & 7;     /* mode_gi_idx: bit 2 = 8K, bits 1:0 = guard interval */
+			pthread_mutex_unlock(&c->usb_lk);
+			if ((drd_ok_mode(m)) && !(drd_preset(c))) c->known_mode_gi = m;
 		}
 	}
 	pthread_mutex_lock(&c->rx_lk);
@@ -1175,6 +1208,12 @@ static const bknob_t bknobs[DVB_TUNING_NKNOBS] = {
 	{"trkp", BK_DEMOD, 0x16f, 2, 0, {2, 3, 4, 5, 6}, 5},
 	{"trki", BK_DEMOD, 0x170, 5, 3, {4, 5, 6, 7}, 4},
 	{"crthd", BK_DEMOD, 0x176, 7, 6, {0, 1, 2}, 3},
+	/* RTL2832U datasheet: en_inc (page 1 0x5D bit 0), en_cci (page 1 0x40 bit 1), en_aci (page 1 0x15 bit 1),
+	   loop_gain3 (AAGC loop gain used "for existing interference") */
+	{"inc", BK_DEMOD, 0x15d, 0, 0, {1, 0}, 2},
+	{"cci", BK_DEMOD, 0x140, 1, 1, {1, 0}, 2},
+	{"aci", BK_DEMOD, 0x115, 1, 1, {1, 0}, 2},
+	{"lg3", BK_DEMOD, 0x1c8, 4, 0, {0x10, 0x14, 0x18, 0x1c}, 4},
 };
 
 static int *tun_field(dvb_tuning *t, int i) { return &t->lna + i; }
@@ -1213,7 +1252,7 @@ void dvb_set_tuning(dvb_ctx *c, const dvb_tuning *t)
 			/* back to normal: default filter / IMR / demod values, user gain. The next dvb_tune()
 			   rewrites the tuner PLL/IMR; filter and demod fields are restored here. */
 			dvb_tuning d = {0};
-			d.dagc = 0x39; d.trkp = 4; d.trki = 7; d.crthd = 1;
+			d.dagc = 0x39; d.trkp = 4; d.trki = 7; d.crthd = 1; d.inc = 1; d.cci = 1; d.aci = 1; d.lg3 = 0x18;
 			rtlsdr_tuner_reg(c->dev, 0x0b, c->cur_bw > 7000000 ? 0x0b : 0x2a, 0xef);
 			if (c->def0a >= 0) rtlsdr_tuner_reg(c->dev, 0x0a, c->def0a, 0x1f);
 			for (int i = 10; i < DVB_TUNING_NKNOBS; i++) {

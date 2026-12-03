@@ -164,8 +164,8 @@ final class Engine {
                 String k = it.next();
                 org.json.JSONArray a = o.getJSONArray(k);
                 if (a.length() < 18) continue;
-                double[] v = new double[18];
-                for (int i = 0; i < 18; i++) v[i] = a.getDouble(i);
+                double[] v = new double[a.length()];
+                for (int i = 0; i < v.length; i++) v[i] = a.getDouble(i);
                 profiles.put(Integer.parseInt(k), v);
             }
         } catch (Exception ignored) { }
@@ -199,7 +199,7 @@ final class Engine {
             if (dvb == 0) { boosting = false; return; }
             Native.stopStream(dvb);
             tunedFreq = 0;
-            double[] out = new double[18];
+            double[] out = new double[22];
             int r = Native.boost(dvb, freq, bw, out, pct -> {
                 if (pct / 25 > lastQ[0] && pct < 100) { lastQ[0] = pct / 25; ui.post(() -> say(str(R.string.boost_progress, pct), false)); }
             });
@@ -210,8 +210,8 @@ final class Engine {
                 boostedFreqs = new java.util.HashSet<>(snap.keySet());
                 if (r == 1) {
                     saveProfiles(snap);
-                    say(str(R.string.boost_done, String.format(Locale.US, "%.0f", out[14]), (int) Math.round(out[15] * 100),
-                        String.format(Locale.US, "%.0f", out[16]), (int) Math.round(out[17] * 100)), false);
+                    say(str(R.string.boost_done, String.format(Locale.US, "%.0f", out[18]), (int) Math.round(out[19] * 100),
+                        String.format(Locale.US, "%.0f", out[20]), (int) Math.round(out[21] * 100)), false);
                 } else if (r == 0) say(str(R.string.boost_none), false);
                 else if (cur.id().equals(currentId)) say(str(R.string.boost_impossible), false);
                 if (cur.id().equals(currentId)) play(cur);

@@ -89,6 +89,7 @@ internal static unsafe class Native
     public struct Tuning
     {
         public int valid, lna, mix, vga, lo, lpf, filtcal, hpf, filtgain, imrph, imrgn, dagc, trkp, trki, crthd;
+        public int inc, cci, aci, lg3;
         public double cnr_before, per_before, cnr_after, per_after;
     }
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

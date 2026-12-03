@@ -558,11 +558,15 @@ public sealed class Engine : INotifyPropertyChanged
             foreach (var (k, v) in d)
             {
                 if (!uint.TryParse(k, out var f) || v.Length < 18) continue;
+                bool n18 = v.Length >= 22;   // old profiles have 14 knobs
+                int m = n18 ? 18 : 14;
                 var t = new Native.Tuning
                 {
                     valid = 1, lna = (int)v[0], mix = (int)v[1], vga = (int)v[2], lo = (int)v[3], lpf = (int)v[4], filtcal = (int)v[5],
                     hpf = (int)v[6], filtgain = (int)v[7], imrph = (int)v[8], imrgn = (int)v[9], dagc = (int)v[10], trkp = (int)v[11],
-                    trki = (int)v[12], crthd = (int)v[13], cnr_before = v[14], per_before = v[15], cnr_after = v[16], per_after = v[17]
+                    trki = (int)v[12], crthd = (int)v[13],
+                    inc = n18 ? (int)v[14] : 1, cci = n18 ? (int)v[15] : 1, aci = n18 ? (int)v[16] : 1, lg3 = n18 ? (int)v[17] : 0x18,
+                    cnr_before = v[m], per_before = v[m + 1], cnr_after = v[m + 2], per_after = v[m + 3]
                 };
                 profiles[f] = t;
             }
@@ -577,7 +581,7 @@ public sealed class Engine : INotifyPropertyChanged
         {
             var t = kv.Value;
             return new double[] { t.lna, t.mix, t.vga, t.lo, t.lpf, t.filtcal, t.hpf, t.filtgain, t.imrph, t.imrgn, t.dagc, t.trkp, t.trki, t.crthd,
-                t.cnr_before, t.per_before, t.cnr_after, t.per_after };
+                t.inc, t.cci, t.aci, t.lg3, t.cnr_before, t.per_before, t.cnr_after, t.per_after };
         });
         try { File.WriteAllText(ProfilesPath, JsonSerializer.Serialize(d)); } catch { }
     }
