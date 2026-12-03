@@ -1,0 +1,43 @@
+name: Build wdi-simple (WinUSB driver installer)
+
+on:
+  workflow_dispatch:
+
+env:
+  WDK_URL: https://go.microsoft.com/fwlink/p/?LinkID=253170
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+    - uses: msys2/setup-msys2@v2
+      with:
+        msystem: mingw64
+        update: true
+        install: >-
+          mingw-w64-x86_64-toolchain
+          base-devel
+          autotools
+          git
+    - name: Fetch libwdi v1.5.1
+      run: git clone --depth 1 --branch v1.5.1 https://github.com/pbatard/libwdi.git
+    - name: Download WDK redistributable (WinUSB co-installers)
+      shell: cmd
+      run: |
+        curl -L %WDK_URL% -o wdk-redist.msi
+        msiexec /a wdk-redist.msi /qn TARGETDIR=%CD%\libwdi\wdk
+    - name: Build
+      run: |
+        cd libwdi
+        ./autogen.sh --enable-examples-build --disable-debug --disable-shared --with-wdkdir="wdk/Windows Kits/8.0" --with-wdfver=1011
+        make -j4
+        ls -la examples
+    - uses: actions/upload-artifact@v4
+      with:
+        name: wdi-simple
+        path: |
+          libwdi/examples/wdi-simple.exe
+          libwdi/COPYING
