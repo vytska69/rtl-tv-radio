@@ -241,6 +241,7 @@ static void rtl_detail(sb_t *s, int idx)
 	sb_printf(s, "demod page0 0x00..0x0f:");
 	for (int i = 0; i < 16; i++) sb_printf(s, " %02x", rtlsdr_demod_read_reg(d, 0, (uint16_t)i, 1) & 0xff);
 	sb_printf(s, "\n");
+	/* helper below: power of the IQ stream at one frequency (dB of variance), raw byte statistics */
 	/* Raw RF energy on the TV channels (SDR mode, independent of DVB-T): a TV transmitter shows as a band
 	   clearly above the median. Energy but no DVB-T lock = DVB-T2 (or another system); flat = no antenna/signal. */
 	{
@@ -265,6 +266,38 @@ static void rtl_detail(sb_t *s, int idx)
 				mi /= m; mq /= m;
 				for (int k = 0; k < m; k++) { double a = buf[2 * k] - mi, b = buf[2 * k + 1] - mq; acc += a * a + b * b; }
 				pw[n] = 10 * log10(acc / m + 1e-9); fr[n] = f; n++;
+			}
+		}
+		/* raw sample statistics on the first channel and FM band check (strong stations everywhere) */
+		if (ok) {
+			int got = 0, mn = 255, mx = 0; double mean = 0;
+			rtlsdr_set_center_freq(d, 474000000u);
+			rtlsdr_reset_buffer(d);
+			rtlsdr_read_sync(d, buf, sizeof buf, &got);
+			rtlsdr_read_sync(d, buf, sizeof buf, &got);
+			for (int k = 0; k < got; k++) { if (buf[k] < mn) mn = buf[k]; if (buf[k] > mx) mx = buf[k]; mean += buf[k]; }
+			if (got > 0) mean /= got;
+			int hist[4] = {0};
+			for (int k = 0; k < got; k++) hist[buf[k] >> 6]++;
+			sb_printf(s, "raw IQ bytes at 474 MHz: %d read, min %d max %d mean %.1f, quarters %d/%d/%d/%d (normal: mean ~127, most bytes in the middle two quarters)\n",
+				got, mn, mx, mean, hist[0], hist[1], hist[2], hist[3]);
+			double fm[12]; int nf = 0;
+			for (uint32_t f = 88000000u; f <= 108000000u && nf < 12; f += 2000000u) {
+				rtlsdr_set_center_freq(d, f);
+				rtlsdr_reset_buffer(d);
+				rtlsdr_read_sync(d, buf, sizeof buf, &got);
+				rtlsdr_read_sync(d, buf, sizeof buf, &got);
+				if (got < 4096) continue;
+				double acc = 0, mi = 0, mq = 0; int m = got / 2;
+				for (int k = 0; k < m; k++) { mi += buf[2 * k]; mq += buf[2 * k + 1]; }
+				mi /= m; mq /= m;
+				for (int k = 0; k < m; k++) { double x = buf[2 * k] - mi, y = buf[2 * k + 1] - mq; acc += x * x + y * y; }
+				fm[nf++] = 10 * log10(acc / m + 1e-9);
+			}
+			if (nf > 1) {
+				double lo = fm[0], hi = fm[0];
+				for (int k = 1; k < nf; k++) { if (fm[k] < lo) lo = fm[k]; if (fm[k] > hi) hi = fm[k]; }
+				sb_printf(s, "FM band 88-108 MHz power: %.1f .. %.1f dB (spread %.1f dB; a working dongle with any antenna shows several dB)\n", lo, hi, hi - lo);
 			}
 		}
 		if (n > 0) {
