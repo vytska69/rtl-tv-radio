@@ -95,4 +95,6 @@
     <string name="fullscreen">Tap the picture for full screen</string>
     <string name="cancel">Cancel</string>
     <string name="ok">OK</string>
+    <string name="weak_mux_name">%1$s MHz – multiplex (signal too weak, %2$s dB)</string>
+    <string name="weak_mux_play">Multiplex found, but the signal is too weak: %1$s dB. About 20 dB is needed.</string>
 </resources>

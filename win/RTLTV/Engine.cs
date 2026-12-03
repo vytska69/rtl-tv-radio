@@ -418,6 +418,43 @@ public sealed class Engine : INotifyPropertyChanged
         ui.Invoke(() => cur = CurrentId);
         if (cur != ch.Id) return;
 
+        if (ch.IsWeakMux)
+        {
+            Native.dvb_tune(ctx, ch.Freq, ch.Bw, 4000);
+            tunedFreq = ch.Freq; tunedBw = ch.Bw;
+            List<Channel> svcs = new();
+            for (int k = 0; k < 6; k++)   // about 30 s
+            {
+                string? c2 = null;
+                ui.Invoke(() => c2 = CurrentId);
+                if (c2 != ch.Id) return;
+                Native.dvb_wait_services(ctx, 5000);
+                svcs = Services(ch.Freq, ch.Bw);
+                if (svcs.Count > 0) break;
+            }
+            Native.dvb_get_signal(ctx, out var sg);
+            var list = svcs; double cnr = sg.cnr; bool has = sg.has_signal != 0;
+            UI(() =>
+            {
+                if (CurrentId != ch.Id) return;
+                int i = Channels.ToList().FindIndex(x => x.Id == ch.Id);
+                if (list.Count == 0)
+                {
+                    PlayState = PlayState.NoSignal;
+                    Say(has ? L10n.F("Multiplex found, but the signal is too weak: {0} dB. About 20 dB is needed.", cnr.ToString("0", CultureInfo.InvariantCulture)) : L10n.T("No signal"));
+                    if (i >= 0) { Channels[i] = Channel.WeakMux(ch.Freq, ch.Bw, cnr); SaveChannels(); }
+                }
+                else if (i >= 0)
+                {
+                    Channels.RemoveAt(i);
+                    foreach (var n in list.Where(n => !Channels.Any(x => x.Id == n.Id)).Reverse()) Channels.Insert(i, n);
+                    SaveChannels();
+                    Say(L10n.F("{0} services found.", list.Count));
+                    if (list.FirstOrDefault(x => !x.Scrambled) is { } first) Play(first);
+                }
+            });
+            return;
+        }
         if (ch.Scrambled)
         {
             UI(() => { if (CurrentId == ch.Id) PlayState = PlayState.Scrambled; });
@@ -786,7 +823,10 @@ public sealed class Engine : INotifyPropertyChanged
                 string? line = null;
                 if (svcs.Count > 0) { found.AddRange(svcs); line = $"{st.Place}: {string.Join(", ", svcs.Select(c => c.Name))}"; }
                 else if (s.has_signal != 0)
+                {
                     line = L10n.F("{0} MHz: transmission found, but the signal is too weak (quality {0} dB).", st.Mhz, s.cnr.ToString("0", CultureInfo.InvariantCulture));
+                    found.Add(Channel.WeakMux(st.Freq, st.Bw, s.cnr));
+                }
                 if (line != null) { var l = line; UI(() => { ScanLog.Add(l); Say(l); }); }
             }
             bool cancelled = cancel;
@@ -808,7 +848,7 @@ public sealed class Engine : INotifyPropertyChanged
         var favs = Channels.Where(c => c.Favorite).Select(c => c.Id).ToHashSet();
         var result = keepOthers ? Channels.Where(c => !scanned.Contains(c.Freq)).ToList() : new List<Channel>();
         var sorted = found.Select((c, i) => (c, i))
-            .OrderBy(x => x.c.Lcn > 0 ? x.c.Lcn : int.MaxValue).ThenBy(x => x.c.IsRadio).ThenBy(x => x.i).Select(x => x.c);
+            .OrderBy(x => x.c.IsWeakMux).ThenBy(x => x.c.Lcn > 0 ? x.c.Lcn : int.MaxValue).ThenBy(x => x.c.IsRadio).ThenBy(x => x.i).Select(x => x.c);
         foreach (var ch in sorted)
         {
             if (result.Any(r => r.Id == ch.Id)) continue;

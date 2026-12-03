@@ -95,4 +95,6 @@
     <string name="fullscreen">Bakstelėkite vaizdą – visas ekranas</string>
     <string name="cancel">Atšaukti</string>
     <string name="ok">Gerai</string>
+    <string name="weak_mux_name">%1$s MHz – multipleksas (per silpnas signalas, %2$s dB)</string>
+    <string name="weak_mux_play">Multipleksas rastas, bet signalas per silpnas: %1$s dB. Reikia apie 20 dB.</string>
 </resources>

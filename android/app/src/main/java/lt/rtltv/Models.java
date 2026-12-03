@@ -15,6 +15,8 @@ final class Channel {
     String id() { return freq + "-" + sid; }
     String epgKey() { return onid + "-" + tsid + "-" + sid; }
     boolean isRadio() { return type == 0x02 || type == 0x0a || (!hasVideo && hasAudio && type == 0); }
+    /** placeholder for a multiplex whose channels could not be read yet */
+    boolean isWeakMux() { return sid == 0; }
     String mhz() { return String.format(Locale.US, "%.1f", freq / 1e6); }
 
     JSONObject toJson() throws JSONException {

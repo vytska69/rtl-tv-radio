@@ -359,6 +359,42 @@ final class TVEngine: ObservableObject {
         if let p = be.player { player_destroy(p); be.player = nil }
         sink.clear()
 
+        if ch.isWeakMux {
+            _ = dvb_tune(c, ch.freq, ch.bw, 4000)
+            be.tunedFreq = ch.freq
+            be.tunedBW = ch.bw
+            var services: [Channel] = []
+            for _ in 0..<6 {   // about 30 s
+                guard currentID(onBackendIs: ch.id) else { return }
+                _ = dvb_wait_services(c, 5000)
+                services = self.services(c, freq: ch.freq, bw: ch.bw)
+                if !services.isEmpty { break }
+            }
+            var s = dvb_signal()
+            dvb_get_signal(c, &s)
+            let list = services, cnr = s.cnr, has = s.has_signal != 0
+            DispatchQueue.main.async {
+                guard self.currentID == ch.id else { return }
+                if list.isEmpty {
+                    self.playState = .noSignal
+                    self.say(has ? trf("Multiplex found, but the signal is too weak: %@ dB. About 20 dB is needed.", String(format: "%.0f", cnr))
+                                 : tr("No signal"))
+                    if let i = self.channels.firstIndex(where: { $0.id == ch.id }) {
+                        self.channels[i] = TVEngine.weakMux(freq: ch.freq, bw: ch.bw, cnr: cnr)
+                        self.saveChannels()
+                    }
+                } else if let i = self.channels.firstIndex(where: { $0.id == ch.id }) {
+                    // the signal improved: replace the placeholder with the real channels
+                    self.channels.remove(at: i)
+                    self.channels.insert(contentsOf: list.filter { n in !self.channels.contains { $0.id == n.id } }, at: i)
+                    self.saveChannels()
+                    self.say(trf("%d services found.", list.count))
+                    if let first = list.first(where: { !$0.scrambled }) { self.play(first) }
+                }
+            }
+            return
+        }
+
         if ch.scrambled {
             DispatchQueue.main.async { if self.currentID == ch.id { self.playState = .scrambled } }
             if be.tunedFreq != ch.freq { _ = dvb_tune(c, ch.freq, ch.bw, 3000); be.tunedFreq = ch.freq; be.tunedBW = ch.bw }
@@ -747,6 +783,7 @@ final class TVEngine: ObservableObject {
                     if s.has_signal != 0 {
                         let line = trf("%@ MHz: transmission found, but the signal is too weak (quality %@ dB).", mhz, String(format: "%.0f", s.cnr))
                         DispatchQueue.main.async { self.scanLog.append(line) }
+                        found.append(TVEngine.weakMux(freq: st.freq, bw: st.bw, cnr: s.cnr))
                     }
                     continue
                 }
@@ -757,6 +794,7 @@ final class TVEngine: ObservableObject {
                     dvb_get_signal(c, &s)
                     let line = trf("%@ MHz: transmission found, but the signal is too weak (quality %@ dB).", mhz, String(format: "%.0f", s.cnr))
                     DispatchQueue.main.async { self.scanLog.append(line) }
+                    found.append(TVEngine.weakMux(freq: st.freq, bw: st.bw, cnr: s.cnr))
                     continue
                 }
                 found.append(contentsOf: svcs)
@@ -808,6 +846,7 @@ final class TVEngine: ObservableObject {
         // order: LCN first (if broadcast), then TV before radio, keeping scan order
         let sorted = found.enumerated().sorted { a, b in
             let la = a.element.lcn > 0 ? a.element.lcn : Int.max, lb = b.element.lcn > 0 ? b.element.lcn : Int.max
+            if a.element.isWeakMux != b.element.isWeakMux { return !a.element.isWeakMux }
             if la != lb { return la < lb }
             if a.element.isRadio != b.element.isRadio { return !a.element.isRadio }
             return a.offset < b.offset
@@ -825,6 +864,14 @@ final class TVEngine: ObservableObject {
     }
 
     func cancelScan() { be.cancelScan = true }
+
+    /// A multiplex that was found but whose channels could not be read (signal too weak).
+    static func weakMux(freq: UInt32, bw: UInt32, cnr: Double) -> Channel {
+        let mhz = String(format: "%.1f", Double(freq) / 1e6)
+        return Channel(freq: freq, bw: bw, sid: 0, onid: 0, tsid: 0,
+                       name: trf("%@ MHz – multiplex (signal too weak, %@ dB)", mhz, String(format: "%.0f", cnr)),
+                       provider: "", type: -1, lcn: -1, scrambled: false, hasVideo: false, hasAudio: false)
+    }
 
     // MARK: - Device report
 

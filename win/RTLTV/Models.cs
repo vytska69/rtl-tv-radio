@@ -23,6 +23,14 @@ public class Channel
     [JsonIgnore] public string EpgKey => $"{Onid}-{Tsid}-{Sid}";
     [JsonIgnore] public bool IsRadio => Type == 0x02 || Type == 0x0a || (!HasVideo && HasAudio && Type == 0);
     [JsonIgnore] public string Mhz => (Freq / 1e6).ToString("0.0", CultureInfo.InvariantCulture);
+    /// placeholder for a multiplex whose channels could not be read yet
+    [JsonIgnore] public bool IsWeakMux => Sid == 0;
+
+    public static Channel WeakMux(uint freq, uint bw, double cnr) => new()
+    {
+        Freq = freq, Bw = bw, Sid = 0, Type = -1,
+        Name = L10n.F("{0} MHz – multiplex (signal too weak, {0} dB)", (freq / 1e6).ToString("0.0", CultureInfo.InvariantCulture), cnr.ToString("0", CultureInfo.InvariantCulture))
+    };
 }
 
 public class EpgEvent

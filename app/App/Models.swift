@@ -18,6 +18,8 @@ struct Channel: Codable, Identifiable, Hashable {
     var id: String { "\(freq)-\(sid)" }
     var epgKey: String { "\(onid)-\(tsid)-\(sid)" }
     var isRadio: Bool { type == 0x02 || type == 0x0a || (!hasVideo && hasAudio && type == 0) }
+    /// placeholder for a multiplex whose channels could not be read yet
+    var isWeakMux: Bool { sid == 0 }
     var mhz: String { String(format: "%.1f", Double(freq) / 1e6) }
 }
 

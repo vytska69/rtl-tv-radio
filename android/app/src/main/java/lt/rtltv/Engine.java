@@ -338,6 +338,37 @@ final class Engine {
         worker.execute(() -> {
             if (g != gen.get() || dvb == 0) return;
             Native.stopStream(dvb);
+            if (ch.isWeakMux()) {
+                Native.tune(dvb, ch.freq, ch.bw, 4000);
+                tunedFreq = ch.freq; tunedBw = ch.bw;
+                List<Channel> svcs = new ArrayList<>();
+                for (int k = 0; k < 6 && g == gen.get(); k++) {   // about 30 s
+                    Native.waitServices(dvb, 5000);
+                    svcs = services(ch.freq, ch.bw);
+                    if (!svcs.isEmpty()) break;
+                }
+                SignalInfo sg = SignalInfo.parse(Native.signal(dvb));
+                List<Channel> list = svcs;
+                ui.post(() -> {
+                    if (g != gen.get() || !ch.id().equals(currentId)) return;
+                    int i = -1;
+                    for (int k = 0; k < channels.size(); k++) if (channels.get(k).id().equals(ch.id())) i = k;
+                    if (list.isEmpty()) {
+                        playState = PlayState.NO_SIGNAL;
+                        say(sg.has ? str(R.string.weak_mux_play, String.format(Locale.US, "%.0f", sg.cnr)) : str(R.string.no_signal), false);
+                        if (i >= 0) { channels.set(i, weakMux(ch.freq, ch.bw, sg.cnr)); saveChannels(); }
+                    } else if (i >= 0) {
+                        channels.remove(i);
+                        int at = i;
+                        for (Channel n : list) if (!isSaved(n)) channels.add(at++, n);
+                        saveChannels();
+                        say(str(R.string.services_found, list.size()), false);
+                        for (Channel n : list) if (!n.scrambled) { play(n); break; }
+                    }
+                    changed();
+                });
+                return;
+            }
             if (ch.scrambled) {
                 if (tunedFreq != ch.freq) { Native.tune(dvb, ch.freq, ch.bw, 3000); tunedFreq = ch.freq; tunedBw = ch.bw; }
                 ui.post(() -> { if (ch.id().equals(currentId)) { playState = PlayState.SCRAMBLED; changed(); } });
@@ -653,6 +684,7 @@ final class Engine {
                     line = b.toString();
                 } else if (s.has) {
                     line = str(R.string.weak_mux, place(st), String.format(Locale.US, "%.0f", s.cnr));
+                    found.add(weakMux(st[0], st[1], s.cnr));
                 }
                 if (line != null) { String l = line; ui.post(() -> { scanLog.add(l); say(l, false); changed(); }); }
             }
@@ -677,6 +709,7 @@ final class Engine {
         if (keepOthers) for (Channel c : channels) if (!scanned.contains(c.freq)) result.add(c);
         List<Channel> sorted = new ArrayList<>(found);
         sorted.sort((a, b) -> {
+            if (a.isWeakMux() != b.isWeakMux()) return a.isWeakMux() ? 1 : -1;
             int la = a.lcn > 0 ? a.lcn : Integer.MAX_VALUE, lb = b.lcn > 0 ? b.lcn : Integer.MAX_VALUE;
             if (la != lb) return Integer.compare(la, lb);
             return Boolean.compare(a.isRadio(), b.isRadio());
@@ -804,6 +837,13 @@ final class Engine {
             for (Channel c : l) if (!c.scrambled && !c.isRadio()) { preview(c); break; }
             changed();
         });
+    }
+
+    Channel weakMux(int freq, int bw, double cnr) {
+        Channel c = new Channel();
+        c.freq = freq; c.bw = bw; c.sid = 0; c.type = -1;
+        c.name = str(R.string.weak_mux_name, String.format(Locale.US, "%.1f", freq / 1e6), String.format(Locale.US, "%.0f", cnr));
+        return c;
     }
 
     void preview(Channel c) { previewChannel = c; play(c, true); }

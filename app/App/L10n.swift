@@ -177,6 +177,8 @@ enum L10n {
         "Program": "Programa",
         "Fullscreen": "Visas ekranas",
         "Signal": "Signalas",
+        "%@ MHz – multiplex (signal too weak, %@ dB)": "%@ MHz – multipleksas (per silpnas signalas, %@ dB)",
+        "Multiplex found, but the signal is too weak: %@ dB. About 20 dB is needed.": "Multipleksas rastas, bet signalas per silpnas: %@ dB. Reikia apie 20 dB.",
         "Copy device report": "Kopijuoti įrenginio ataskaitą",
         "Send this report so support for your receiver can be added.": "Atsiųskite šią ataskaitą – tada bus galima pridėti jūsų imtuvo palaikymą.",
         "Creating report…": "Kuriama ataskaita…",

@@ -173,6 +173,8 @@ public static class L10n
         ["Program"] = "Programa",
         ["Fullscreen"] = "Visas ekranas",
         ["Signal"] = "Signalas",
+        ["{0} MHz – multiplex (signal too weak, {0} dB)"] = "{0} MHz – multipleksas (per silpnas signalas, {0} dB)",
+        ["Multiplex found, but the signal is too weak: {0} dB. About 20 dB is needed."] = "Multipleksas rastas, bet signalas per silpnas: {0} dB. Reikia apie 20 dB.",
         ["Copy device report"] = "Kopijuoti įrenginio ataskaitą",
         ["Send this report so support for your receiver can be added."] = "Atsiųskite šią ataskaitą – tada bus galima pridėti jūsų imtuvo palaikymą.",
         ["Creating report…"] = "Kuriama ataskaita…",
