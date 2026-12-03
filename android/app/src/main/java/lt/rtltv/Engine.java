@@ -360,6 +360,7 @@ final class Engine {
                 Media m = new Media(vlc, pipe[0].getFileDescriptor());
                 m.addOption(":demux=ts");
                 m.addOption(":file-caching=600");
+                m.addOption(":ts-trust-pcr");
                 String al = audioLang();
                 if (!al.isEmpty()) m.addOption(":audio-language=" + al);
                 mp.setMedia(m);
@@ -436,7 +437,7 @@ final class Engine {
             if (!Native.alive(h)) { ui.post(() -> { deviceState = DeviceState.LOST; changed(); }); return; }
             SignalInfo s = SignalInfo.parse(Native.signal(h));
             if (!s.locked && playState != PlayState.IDLE && currentId != null) {
-                if (++unlockedPolls % 4 == 3) Native.restartAcquisition(h);
+                if (++unlockedPolls % 10 == 9) Native.restartAcquisition(h);
             } else unlockedPolls = 0;
             ui.post(() -> { signal = s; changed(); });
         });
@@ -642,7 +643,7 @@ final class Engine {
                 scanned.add(st[0]);
                 boolean locked = Native.tune(dvb, st[0], st[1], 2000);
                 List<Channel> svcs = new ArrayList<>();
-                if (locked) { Native.waitServices(dvb, 8000); svcs = services(st[0], st[1]); }
+                if (locked) { Native.waitServices(dvb, 20000); svcs = services(st[0], st[1]); }
                 SignalInfo s = SignalInfo.parse(Native.signal(dvb));
                 String line = null;
                 if (!svcs.isEmpty()) {
@@ -783,7 +784,7 @@ final class Engine {
 
     private void tunerProbe(int[] st, boolean locked, int g) {
         List<Channel> list = new ArrayList<>();
-        if (locked) { Native.waitServices(dvb, 5000); list = services(st[0], st[1]); }
+        if (locked) { Native.waitServices(dvb, 15000); list = services(st[0], st[1]); }
         SignalInfo s = SignalInfo.parse(Native.signal(dvb));
         List<Channel> l = list;
         ui.post(() -> {

@@ -514,7 +514,12 @@ static AVCodecContext *open_dec(AVStream *st, int threads)
 	if (avcodec_parameters_to_context(c, st->codecpar) < 0) { avcodec_free_context(&c); return NULL; }
 	c->pkt_timebase = st->time_base;
 	c->thread_count = threads;
-	if (codec->type == AVMEDIA_TYPE_VIDEO) c->flags2 |= AV_CODEC_FLAG2_SHOW_ALL;
+	if (codec->type == AVMEDIA_TYPE_VIDEO) {
+		c->flags2 |= AV_CODEC_FLAG2_SHOW_ALL;
+		c->flags |= AV_CODEC_FLAG_OUTPUT_CORRUPT;
+		c->error_concealment = FF_EC_GUESS_MVS | FF_EC_DEBLOCK;
+	}
+	c->err_recognition = 0;
 	if (avcodec_open2(c, codec, NULL) < 0) { avcodec_free_context(&c); return NULL; }
 	return c;
 }
@@ -928,7 +933,7 @@ static void *demux_main(void *a)
 	AVIOContext *io = avio_alloc_context(iobuf, 65536, 0, p, read_cb, NULL, NULL);
 	p->fmt = avformat_alloc_context();
 	p->fmt->pb = io;
-	p->fmt->flags |= AVFMT_FLAG_CUSTOM_IO | AVFMT_FLAG_DISCARD_CORRUPT;
+	p->fmt->flags |= AVFMT_FLAG_CUSTOM_IO; /* keep corrupt packets: decoders conceal errors on weak signals */
 	p->fmt->interrupt_callback.callback = interrupt_cb;
 	p->fmt->interrupt_callback.opaque = p;
 	av_dict_set(&opts, "probesize", "3000000", 0);

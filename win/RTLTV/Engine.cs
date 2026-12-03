@@ -547,7 +547,7 @@ public sealed class Engine : INotifyPropertyChanged
                 if (s.locked == 0 && player != IntPtr.Zero)
                 {
                     unlockedPolls++;
-                    if (unlockedPolls % 4 == 3) Native.dvb_restart_acquisition(ctx);
+                    if (unlockedPolls % 10 == 9) Native.dvb_restart_acquisition(ctx);
                 }
                 else unlockedPolls = 0;
                 UI(() => Signal = info);
@@ -781,7 +781,7 @@ public sealed class Engine : INotifyPropertyChanged
                 scanned.Add(st.Freq);
                 bool locked = Native.dvb_tune(ctx, st.Freq, st.Bw, 2000) == 1;
                 List<Channel> svcs = new();
-                if (locked) { Native.dvb_wait_services(ctx, 8000); svcs = Services(st.Freq, st.Bw); }
+                if (locked) { Native.dvb_wait_services(ctx, 20000); svcs = Services(st.Freq, st.Bw); }
                 Native.dvb_get_signal(ctx, out var s);
                 string? line = null;
                 if (svcs.Count > 0) { found.AddRange(svcs); line = $"{st.Place}: {string.Join(", ", svcs.Select(c => c.Name))}"; }
@@ -918,7 +918,7 @@ public sealed class Engine : INotifyPropertyChanged
     void TunerProbe(ScanStep st, bool locked, int g)
     {
         var list = new List<Channel>();
-        if (locked) { Native.dvb_wait_services(ctx, 5000); list = Services(st.Freq, st.Bw); }
+        if (locked) { Native.dvb_wait_services(ctx, 15000); list = Services(st.Freq, st.Bw); }
         Native.dvb_get_signal(ctx, out var s);
         UI(() =>
         {

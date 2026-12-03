@@ -702,7 +702,13 @@ static void on_packet(dvb_ctx *c, const uint8_t *p)
 {
 	int pid = ((p[1] & 0x1f) << 8) | p[2];
 	c->pkt_total++;
-	if (p[1] & 0x80) { c->pkt_err++; return; }
+	if (p[1] & 0x80) {
+		/* uncorrectable packet: still hand it to the player (it conceals errors) instead of
+		   dropping it, so weak channels show a damaged picture/sound rather than nothing */
+		c->pkt_err++;
+		if (c->sel_sid >= 0 && pid != 0 && c->fwd[pid]) out_put(c, p);
+		return;
+	}
 	if (pid == 0x1fff) return;
 
 	int afc = (p[3] >> 4) & 3;

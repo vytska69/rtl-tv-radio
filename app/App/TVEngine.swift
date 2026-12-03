@@ -520,7 +520,7 @@ final class TVEngine: ObservableObject {
             if s.locked == 0 && self.be.player != nil {
                 // keep trying to reacquire after a dropout
                 self.be.unlockedPolls += 1
-                if self.be.unlockedPolls % 4 == 3 { dvb_restart_acquisition(c) }
+                if self.be.unlockedPolls % 10 == 9 { dvb_restart_acquisition(c) }
             } else {
                 self.be.unlockedPolls = 0
             }
@@ -750,7 +750,7 @@ final class TVEngine: ObservableObject {
                     }
                     continue
                 }
-                _ = dvb_wait_services(c, 8000)
+                _ = dvb_wait_services(c, 20000)   // weak multiplexes need longer to deliver PAT/SDT
                 let svcs = self.services(c, freq: st.freq, bw: st.bw)
                 if svcs.isEmpty {
                     var s = dvb_signal()
@@ -952,7 +952,7 @@ final class TVEngine: ObservableObject {
     private func tunerProbe(_ c: OpaquePointer, st: ScanStep, locked: Bool, gen: Int) {
         var list: [Channel] = []
         if locked {
-            _ = dvb_wait_services(c, 5000)
+            _ = dvb_wait_services(c, 15000)
             list = services(c, freq: st.freq, bw: st.bw)
         }
         var s = dvb_signal()
@@ -1029,7 +1029,7 @@ final class TVEngine: ObservableObject {
         manualMessage = tr("Searching") + "…"
         be.q.async {
             guard let c = self.be.ctx, self.be.tunedFreq != 0 else { return }
-            _ = dvb_wait_services(c, 8000)
+            _ = dvb_wait_services(c, 20000)
             let list = self.services(c, freq: self.be.tunedFreq, bw: self.be.tunedBW)
             DispatchQueue.main.async {
                 self.manualServices = list

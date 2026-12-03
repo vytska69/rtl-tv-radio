@@ -17,6 +17,8 @@ int main(int argc, char **argv) {
 	int n = dvb_wait_services(c, 8000);
 	dvb_service s[64]; n = dvb_get_services(c, s, 64);
 	for (int i = 0; i < n; i++) printf("svc %d lcn %d type %d scr %d v%d a%d %s / %s\n", s[i].sid, s[i].lcn, s[i].type, s[i].scrambled, s[i].has_video, s[i].has_audio, s[i].name, s[i].provider);
+	if (sid <= 0) for (int i = 0; i < n; i++) if (s[i].has_video && !s[i].scrambled) { sid = s[i].sid; break; }
+	printf("playing sid %d\n", sid);
 	player *p = player_create(vcb, ecb, NULL);
 	player_set_volume(p, 0.3f);
 	dvb_select_service(c, sid, player_feed, p);
