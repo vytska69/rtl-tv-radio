@@ -519,7 +519,8 @@ static AVCodecContext *open_dec(AVStream *st, int threads)
 		c->flags |= AV_CODEC_FLAG_OUTPUT_CORRUPT;
 		c->error_concealment = FF_EC_GUESS_MVS | FF_EC_DEBLOCK;
 	}
-	c->err_recognition = 0;
+	/* audio: let decoders reject frames that fail CRC instead of decoding garbage */
+	c->err_recognition = codec->type == AVMEDIA_TYPE_AUDIO ? AV_EF_CRCCHECK : 0;
 	if (avcodec_open2(c, codec, NULL) < 0) { avcodec_free_context(&c); return NULL; }
 	return c;
 }
@@ -531,6 +532,8 @@ static void *audio_main(void *a)
 	float *buf = NULL;
 	int bufcap = 0;
 	int cur = -1;
+	int in_rate = 0, in_fmt = -1;
+	AVChannelLayout in_layout = {0};
 	while (!p->abort) {
 		if (p->areq != cur) {
 			/* (re)open the selected audio decoder */
@@ -549,9 +552,23 @@ static void *audio_main(void *a)
 		AVPacket *pkt = q_get(&p->aq, &p->abort);
 		if (!pkt) continue;
 		if (!p->adec || pkt->stream_index != cur) { av_packet_free(&pkt); continue; }
+		/* damaged audio is only crackle and can carry a bogus header: skip it */
+		if (pkt->flags & AV_PKT_FLAG_CORRUPT) { av_packet_free(&pkt); continue; }
 		if (avcodec_send_packet(p->adec, pkt) < 0) { av_packet_free(&pkt); continue; }
 		av_packet_free(&pkt);
 		while (!p->abort && avcodec_receive_frame(p->adec, fr) == 0) {
+			/* sanity: every plane present, sane size */
+			int nch = fr->ch_layout.nb_channels, okf = fr->nb_samples > 0 && fr->nb_samples < 65536
+				&& nch > 0 && nch <= 8 && fr->sample_rate >= 8000 && fr->sample_rate <= 192000 && fr->extended_data;
+			if (okf) {
+				int planes = av_sample_fmt_is_planar(fr->format) ? nch : 1;
+				for (int i = 0; i < planes; i++) if (!fr->extended_data[i]) { okf = 0; break; }
+			}
+			if (!okf) { av_frame_unref(fr); continue; }
+			/* format changed (e.g. stereo -> mono): rebuild the resampler */
+			if (p->swr && (fr->sample_rate != in_rate || fr->format != in_fmt
+					|| av_channel_layout_compare(&fr->ch_layout, &in_layout) != 0))
+				swr_free(&p->swr);
 			if (!p->swr) {
 				AVChannelLayout out = AV_CHANNEL_LAYOUT_STEREO;
 				if (swr_alloc_set_opts2(&p->swr, &out, AV_SAMPLE_FMT_FLT, AR_RATE,
@@ -560,6 +577,10 @@ static void *audio_main(void *a)
 					av_frame_unref(fr);
 					continue;
 				}
+				in_rate = fr->sample_rate;
+				in_fmt = fr->format;
+				av_channel_layout_uninit(&in_layout);
+				av_channel_layout_copy(&in_layout, &fr->ch_layout);
 			}
 			int maxo = swr_get_out_samples(p->swr, fr->nb_samples) + 32;
 			if (maxo > bufcap) {
@@ -578,6 +599,7 @@ static void *audio_main(void *a)
 		}
 	}
 	av_frame_free(&fr);
+	av_channel_layout_uninit(&in_layout);
 	free(buf);
 	return NULL;
 }

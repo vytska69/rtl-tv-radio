@@ -97,6 +97,7 @@ typedef struct {
 	int has_video, has_audio;
 	int nes;
 	uint16_t es_pid[32];
+	uint8_t es_video[32];
 	char name[128], provider[128];
 } svc_t;
 
@@ -405,7 +406,7 @@ static void update_fwd(dvb_ctx *c)
 	if (s->pmt_pid) c->fwd[s->pmt_pid] = 1;
 	if (s->have_pmt) {
 		if (s->pcr_pid && s->pcr_pid < 0x1fff) c->fwd[s->pcr_pid] = 1;
-		for (int i = 0; i < s->nes; i++) c->fwd[s->es_pid[i]] = 1;
+		for (int i = 0; i < s->nes; i++) c->fwd[s->es_pid[i]] = s->es_video[i] ? 2 : 1;
 	}
 	c->fwd[0x14] = 1;
 }
@@ -592,6 +593,7 @@ static void on_section(dvb_ctx *c, uint16_t pid, const uint8_t *s, int len)
 				if (tag == 0x6a || tag == 0x7a || tag == 0x7c) sv->has_audio = 1;
 				d += 2 + dl;
 			}
+			sv->es_video[sv->nes] = (type == 0x01 || type == 0x02 || type == 0x1b || type == 0x24);
 			sv->es_pid[sv->nes++] = (uint16_t)epid;
 			p = de;
 		}
@@ -706,7 +708,8 @@ static void on_packet(dvb_ctx *c, const uint8_t *p)
 		/* uncorrectable packet: still hand it to the player (it conceals errors) instead of
 		   dropping it, so weak channels show a damaged picture/sound rather than nothing */
 		c->pkt_err++;
-		if (c->sel_sid >= 0 && pid != 0 && c->fwd[pid]) out_put(c, p);
+		/* video only: damaged audio headers crash/crackle the audio chain */
+		if (c->sel_sid >= 0 && c->fwd[pid] == 2) out_put(c, p);
 		return;
 	}
 	if (pid == 0x1fff) return;
