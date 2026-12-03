@@ -1073,6 +1073,18 @@ int rtlsdr_set_tuner_bandwidth(rtlsdr_dev_t *dev, uint32_t bw)
 
 int r82xx_set_lna_mix(struct r82xx_priv *priv, int lna, int mix);
 /* rtltv: direct LNA / mixer gain index control for R820T/R828D */
+int r82xx_reg(struct r82xx_priv *priv, int reg, int val, int mask);
+int rtlsdr_tuner_reg(rtlsdr_dev_t *dev, int reg, int val, int mask)
+{
+	int r;
+	if (!dev || (dev->tuner_type != RTLSDR_TUNER_R820T && dev->tuner_type != RTLSDR_TUNER_R828D)) return -1;
+	if (val < 0) return r82xx_reg(&dev->r82xx_p, reg, -1, 0);
+	rtlsdr_set_i2c_repeater(dev, 1);
+	r = r82xx_reg(&dev->r82xx_p, reg, val, mask);
+	rtlsdr_set_i2c_repeater(dev, 0);
+	return r;
+}
+
 int rtlsdr_set_lna_mix(rtlsdr_dev_t *dev, int lna, int mix)
 {
 	int r;

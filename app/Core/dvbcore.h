@@ -75,6 +75,10 @@ void dvb_set_lna_mix(dvb_ctx *c, int lna, int mix);
 int dvb_tune(dvb_ctx *c, uint32_t freq_hz, uint32_t bw_hz, int timeout_ms);
 void dvb_get_signal(dvb_ctx *c, dvb_signal *s);
 /* re-run demod acquisition without retuning (after losing lock) */
+/* experimental (signal lab): LO offset tuning, raw tuner/demodulator register access */
+int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int timeout_ms);
+int dvb_tuner_reg(dvb_ctx *c, int reg, int val, int mask);       /* val < 0: read */
+int dvb_demod_field(dvb_ctx *c, int addr, int msb, int lsb, int val); /* val < 0: read */
 void dvb_restart_acquisition(dvb_ctx *c);
 
 /* waits until PAT+SDT (and PMTs) are complete or timeout; returns number of services */

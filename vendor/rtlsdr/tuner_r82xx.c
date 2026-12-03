@@ -972,6 +972,13 @@ static const int r82xx_mixer_gain_steps[]  = {
 	0, 5, 10, 10, 19, 9, 10, 25, 17, 10, 8, 16, 13, 6, 3, -8
 };
 
+/* rtltv lab: read (val < 0, from the shadow cache) or write bits of a tuner register */
+int r82xx_reg(struct r82xx_priv *priv, int reg, int val, int mask)
+{
+	if (val < 0) return r82xx_read_cache_reg(priv, reg);
+	return r82xx_write_reg_mask(priv, (uint8_t)reg, (uint8_t)val, (uint8_t)mask);
+}
+
 /* rtltv: set LNA (0..15) and mixer (0..15) gain indexes directly, AGC off */
 int r82xx_set_lna_mix(struct r82xx_priv *priv, int lna, int mix)
 {

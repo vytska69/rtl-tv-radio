@@ -218,11 +218,11 @@ static void demod_init(dvb_ctx *c)
 		fwr(c, init_regs[i].f, init_regs[i].v);
 }
 
-static void demod_set_frontend(dvb_ctx *c, uint32_t bw)
+static void demod_set_frontend(dvb_ctx *c, uint32_t bw, int32_t if_off)
 {
 	int idx = bw <= 6000000 ? 0 : (bw <= 7000000 ? 1 : 2);
 	uint64_t bw_mode = idx == 0 ? 48000000 : (idx == 1 ? 56000000 : 64000000);
-	uint32_t if_freq = bw > 6000000 ? 4570000 : 3570000;
+	uint32_t if_freq = (uint32_t)((int32_t)(bw > 6000000 ? 4570000 : 3570000) + if_off);
 	uint64_t v;
 
 	fwr(c, EN_BBIN, 0);
@@ -972,6 +972,12 @@ static int fsm(dvb_ctx *c)
 
 int dvb_tune(dvb_ctx *c, uint32_t freq, uint32_t bw, int timeout_ms)
 {
+	return dvb_tune_offset(c, freq, bw, 0, timeout_ms);
+}
+
+/* tuner LO moved by lo_off Hz; the demodulator IF follows (LO is above RF, so IF = 4.57 MHz + lo_off) */
+int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int timeout_ms)
+{
 	pthread_mutex_lock(&c->rx_lk);
 	c->discard = 1;
 	mux_reset(c);
@@ -982,9 +988,9 @@ int dvb_tune(dvb_ctx *c, uint32_t freq, uint32_t bw, int timeout_ms)
 		rtlsdr_set_tuner_bandwidth(c->dev, bw);
 		c->cur_bw = bw;
 	}
-	int r = rtlsdr_set_center_freq(c->dev, freq);
+	int r = rtlsdr_set_center_freq(c->dev, (uint32_t)((int64_t)freq + lo_off));
 	rtlsdr_set_i2c_repeater(c->dev, 0);
-	demod_set_frontend(c, bw);
+	demod_set_frontend(c, bw, lo_off);
 	pthread_mutex_unlock(&c->usb_lk);
 	c->cur_freq = freq;
 
@@ -1002,6 +1008,25 @@ int dvb_tune(dvb_ctx *c, uint32_t freq, uint32_t bw, int timeout_ms)
 	c->discard = 0;
 	pthread_mutex_unlock(&c->rx_lk);
 	return locked;
+}
+
+int rtlsdr_tuner_reg(rtlsdr_dev_t *dev, int reg, int val, int mask);
+int dvb_tuner_reg(dvb_ctx *c, int reg, int val, int mask)
+{
+	pthread_mutex_lock(&c->usb_lk);
+	int r = rtlsdr_tuner_reg(c->dev, reg, val, mask);
+	pthread_mutex_unlock(&c->usb_lk);
+	return r;
+}
+
+int dvb_demod_field(dvb_ctx *c, int addr, int msb, int lsb, int val)
+{
+	field_t f = {(uint16_t)addr, (uint8_t)msb, (uint8_t)lsb};
+	pthread_mutex_lock(&c->usb_lk);
+	if (val >= 0) fwr(c, f, (uint32_t)val);
+	int r = (int)frd(c, f);
+	pthread_mutex_unlock(&c->usb_lk);
+	return r;
 }
 
 void dvb_restart_acquisition(dvb_ctx *c)
