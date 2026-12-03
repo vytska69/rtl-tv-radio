@@ -354,8 +354,9 @@ public sealed class MainWindow : Window
         {
             case DeviceState.Connecting: Msg(L10n.T("Tuning…"), ""); break;
             case DeviceState.NoDevice:
-                Msg(L10n.T("No RTL-SDR found"), L10n.T("Connect an RTL-SDR dongle (RTL2832U with R820T/R828D tuner, e.g. RTL-SDR Blog V3/V4) and press Retry."),
-                    Ui.Btn(L10n.T("Retry"), engine.OpenDevice), Ui.Btn(L10n.T("Copy device report"), OpenReport));
+                Msg(L10n.T("No RTL-SDR found"), L10n.T("Connect an RTL-SDR dongle (RTL2832U with R820T/R828D tuner, e.g. RTL-SDR Blog V3/V4) and press Retry.") + " "
+                    + L10n.T("If it is connected, press Install driver, then unplug and reconnect the receiver. If it is still not found, copy the device report and send it."),
+                    Ui.Btn(L10n.T("Retry"), engine.OpenDevice), Ui.Btn(L10n.T("Install driver"), engine.InstallDriver), Ui.Btn(L10n.T("Copy device report"), OpenReport));
                 break;
             case DeviceState.DriverMissing:
                 Msg(L10n.T("No USB driver for the receiver"),
@@ -363,8 +364,9 @@ public sealed class MainWindow : Window
                     Ui.Btn(L10n.T("Install driver"), engine.InstallDriver), Ui.Btn(L10n.T("Retry"), engine.OpenDevice), Ui.Btn(L10n.T("Copy device report"), OpenReport));
                 break;
             case DeviceState.Busy:
-                Msg(L10n.T("No RTL-SDR found"), L10n.T("The receiver is used by another program. Close it and press Retry."),
-                    Ui.Btn(L10n.T("Retry"), engine.OpenDevice), Ui.Btn(L10n.T("Copy device report"), OpenReport));
+                Msg(L10n.T("Receiver found, but it cannot be opened"),
+                    L10n.T("Usually Windows' own TV driver holds it. Press Install driver, then unplug and reconnect the receiver. If another SDR program is open, close it."),
+                    Ui.Btn(L10n.T("Install driver"), engine.InstallDriver), Ui.Btn(L10n.T("Retry"), engine.OpenDevice), Ui.Btn(L10n.T("Copy device report"), OpenReport));
                 break;
             case DeviceState.Unsupported:
                 Msg(L10n.T("Unsupported receiver"), L10n.T("This tuner is not supported. RTL2832U with R820T or R828D tuner is required.") + " " + L10n.T("Send this report so support for your receiver can be added."),

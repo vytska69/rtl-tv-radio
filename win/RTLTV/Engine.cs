@@ -248,7 +248,8 @@ public sealed class Engine : INotifyPropertyChanged
             bool dk = UsbDkInstalled();
             var order = preferDk && dk ? new[] { 1, 0 } : dk ? new[] { 0, 1 } : new[] { 0 };
             IntPtr c = IntPtr.Zero;
-            string errStr = "";
+            string errStr = "", best = "";
+            static int Rank(string e) => e == "busy" ? 3 : e == "unsupported-tuner" ? 2 : e.Length > 0 ? 1 : 0;
             int n = 0;
             var names = new List<string>();
             foreach (var mode in order)
@@ -268,7 +269,10 @@ public sealed class Engine : INotifyPropertyChanged
                 errStr = System.Text.Encoding.ASCII.GetString(err).TrimEnd('\0');
                 Log($"open usbdk={mode} devices={n} result={(c != IntPtr.Zero ? "ok" : errStr)}");
                 if (c != IntPtr.Zero) break;
+                // keep the most telling error: a later backend that sees nothing must not hide "busy"
+                if (Rank(errStr) > Rank(best)) best = errStr;
             }
+            if (c == IntPtr.Zero) errStr = best;
             ctx = c;
             UI(() =>
             {
@@ -1014,6 +1018,13 @@ public sealed class Engine : INotifyPropertyChanged
             }
             sb.AppendLine("--- Windows USB devices (PnP) ---");
             sb.AppendLine(PnpList());
+            try
+            {
+                var log = File.ReadAllLines(Path.Combine(DataDir, "log.txt"));
+                sb.AppendLine("--- log (last 40 lines) ---");
+                foreach (var l in log.Skip(Math.Max(0, log.Length - 40))) sb.AppendLine(l);
+            }
+            catch { }
             var text = sb.ToString();
             UI(() =>
             {
