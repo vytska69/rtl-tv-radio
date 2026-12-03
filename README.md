@@ -21,7 +21,7 @@ No TV drivers are needed on any platform. The apps switch the RTL2832U into its 
 read the MPEG transport stream over USB and parse PAT/PMT/SDT/NIT/EIT themselves.
 
 * macOS: libusb + FFmpeg player (deinterlacing, DVB subtitles), CoreAudio.
-* Windows: same engine cross-compiled with mingw-w64, WPF interface; USB access through the signed **UsbDk** driver (installed with one click) or WinUSB (Zadig).
+* Windows: same engine cross-compiled with mingw-w64, WPF interface; USB access through **WinUSB**, installed silently with one click (libwdi, the same driver Zadig installs), with the signed **UsbDk** driver as a fallback.
 * Android: no root and no driver – the app opens the dongle through the Android USB host API (`libusb_wrap_sys_device`); playback with LibVLC.
 * RTL Radio: SDR mode, own DSP – WFM stereo + RDS decoder, AM / synchronous AM, NFM, SSB, CW, noise reduction, noise blanker,
   adaptive FM bandwidth / stereo blend / high-cut, automatic gain optimisation, wideband sweeps.
@@ -62,7 +62,7 @@ Command line tool: `make` in the repository root.
 ## License
 
 GPL-2.0-or-later. Includes librtlsdr (GPL-2.0+, RTL-SDR Blog fork), register values from the Linux kernel
-drivers (GPL-2.0+), FFmpeg (LGPL/GPL), libusb (LGPL-2.1), LibVLC (LGPL-2.1, Android), UsbDk (Apache-2.0, Windows),
+drivers (GPL-2.0+), FFmpeg (LGPL/GPL), libusb (LGPL-2.1), LibVLC (LGPL-2.1, Android), UsbDk (Apache-2.0, Windows), libwdi wdi-simple (LGPL-3.0, Windows WinUSB installer),
 RDS character table from redsea (MIT).
 
 ---

@@ -31,8 +31,8 @@ BrandingText "${APPNAME} ${VERSION}"
 
 LangString SecApp ${LANG_ENGLISH} "RTL TV (required)"
 LangString SecApp ${LANG_LITHUANIAN} "RTL TV (būtina)"
-LangString SecDrv ${LANG_ENGLISH} "USB driver for RTL-SDR (UsbDk, signed)"
-LangString SecDrv ${LANG_LITHUANIAN} "USB tvarkyklė RTL-SDR imtuvui (UsbDk, pasirašyta)"
+LangString SecDrv ${LANG_ENGLISH} "USB driver for RTL-SDR (WinUSB; UsbDk if no dongle is connected)"
+LangString SecDrv ${LANG_LITHUANIAN} "USB tvarkyklė RTL-SDR imtuvui (WinUSB; jei imtuvas neprijungtas – UsbDk)"
 LangString SecDesk ${LANG_ENGLISH} "Desktop shortcut"
 LangString SecDesk ${LANG_LITHUANIAN} "Nuoroda darbalaukyje"
 LangString Need64 ${LANG_ENGLISH} "RTL TV needs 64-bit Windows 10 or 11."
@@ -66,7 +66,15 @@ Section "$(SecApp)" SEC_APP
 SectionEnd
 
 Section "$(SecDrv)" SEC_DRV
-  ; skip if UsbDk is already installed
+  ; 1) WinUSB for a connected RTL-SDR (libwdi wdi-simple, the same driver Zadig installs)
+  StrCpy $1 '--name "RTL-SDR (RTL2832U)" --manufacturer "RTL TV" --type 0 --dest "$TEMP\rtltv-driver" --silent --stealth-cert --timeout 120000'
+  nsExec::ExecToLog '"$INSTDIR\driver\wdi-simple.exe" --vid 0x0BDA --pid 0x2838 --iid 0 $1'
+  Pop $0
+  StrCmp $0 "0" done
+  nsExec::ExecToLog '"$INSTDIR\driver\wdi-simple.exe" --vid 0x0BDA --pid 0x2832 --iid 0 $1'
+  Pop $0
+  StrCmp $0 "0" done
+  ; 2) otherwise the signed UsbDk driver (works for dongles plugged in later)
   ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\UsbDk" "ImagePath"
   StrCmp $0 "" 0 done
   ExecWait '"$SYSDIR\msiexec.exe" /i "$INSTDIR\driver\UsbDk_1.0.22_x64.msi" /passive /norestart'

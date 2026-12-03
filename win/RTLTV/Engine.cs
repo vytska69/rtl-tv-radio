@@ -282,27 +282,53 @@ public sealed class Engine : INotifyPropertyChanged
         });
     }
 
-    /// Installs the bundled, signed UsbDk driver (msiexec asks for administrator permission).
+    /// Installs the USB driver. Preferred: WinUSB for the connected dongle with libwdi (wdi-simple, silent,
+    /// administrator permission only) – the same driver Zadig installs. Fallback: the signed UsbDk driver.
     public void InstallDriver()
     {
+        var wdi = Path.Combine(AppContext.BaseDirectory, "driver", "wdi-simple.exe");
         var msi = Path.Combine(AppContext.BaseDirectory, "driver", "UsbDk_1.0.22_x64.msi");
         Say(L10n.T("Installing driver…"));
         Task.Run(() =>
         {
-            int code = -1;
+            bool ok = false;
             try
             {
-                var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("msiexec.exe", $"/i \"{msi}\" /passive /norestart")
-                { UseShellExecute = true, Verb = "runas" });
-                p?.WaitForExit();
-                code = p?.ExitCode ?? -1;
+                if (File.Exists(wdi))
+                {
+                    var vids = new ushort[8]; var pids = new ushort[8];
+                    int n = 0;
+                    try { Native.dvb_set_usbdk(0); n = Native.dvb_find_rtl_usb(vids, pids, 8); } catch (Exception ex) { Log("find: " + ex.Message); }
+                    if (n == 0) { vids[0] = 0x0bda; pids[0] = 0x2838; n = 1; }
+                    for (int i = 0; i < n; i++)
+                    {
+                        var dest = Path.Combine(Path.GetTempPath(), "rtltv-driver");
+                        string common = $"--name \"RTL-SDR (RTL2832U)\" --manufacturer \"RTL TV\" --vid 0x{vids[i]:X4} --pid 0x{pids[i]:X4} --type 0 --dest \"{dest}\" --silent --stealth-cert --timeout 120000";
+                        // the dongle exposes two interfaces (composite) – driver goes on interface 0; retry without if needed
+                        foreach (var args in new[] { common + " --iid 0", common })
+                        {
+                            var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(wdi, args) { UseShellExecute = true, Verb = "runas", WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden });
+                            p?.WaitForExit();
+                            Log($"wdi-simple {args} -> {p?.ExitCode}");
+                            if (p?.ExitCode == 0) { ok = true; break; }
+                        }
+                    }
+                    if (ok) { S.PreferUsbDk = false; SaveSettings(); }
+                }
+                if (!ok && File.Exists(msi))
+                {
+                    var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("msiexec.exe", $"/i \"{msi}\" /passive /norestart")
+                    { UseShellExecute = true, Verb = "runas" });
+                    p?.WaitForExit();
+                    ok = p?.ExitCode is 0 or 3010;
+                    if (ok) { S.PreferUsbDk = true; SaveSettings(); }
+                }
             }
             catch (Exception e) { Log("driver install: " + e.Message); }
             UI(() =>
             {
-                bool ok = code == 0 || code == 3010;
                 Say(ok ? L10n.T("Driver installed. Reconnect the receiver if it is not found.") : L10n.T("Driver installation failed or was cancelled."));
-                if (ok) { S.PreferUsbDk = true; SaveSettings(); OpenDevice(); }
+                if (ok) OpenDevice();
             });
         });
     }

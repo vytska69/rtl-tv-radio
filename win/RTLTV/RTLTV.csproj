@@ -23,6 +23,7 @@
   <ItemGroup>
     <None Include="..\build\native\*.dll" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
     <None Include="app.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\deps\wdi-simple.exe" Condition="Exists('..\deps\wdi-simple.exe')" CopyToOutputDirectory="PreserveNewest" Link="driver\wdi-simple.exe" />
     <None Include="..\deps\UsbDk_1.0.22_x64.msi" CopyToOutputDirectory="PreserveNewest" Link="driver\UsbDk_1.0.22_x64.msi" />
   </ItemGroup>
 </Project>

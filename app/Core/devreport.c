@@ -18,6 +18,104 @@ void rtlsdr_set_i2c_repeater(rtlsdr_dev_t *dev, int on);
 #define IICB 6
 
 typedef struct { char *buf; size_t len, cap; } sb_t;
+static void sb_printf(sb_t *s, const char *fmt, ...);
+
+extern int rtlsdr_use_usbdk;
+
+/* USB IDs of RTL2832U dongles (same list as librtlsdr) */
+static const uint16_t rtl_ids[][2] = {
+	{0x0bda, 0x2832},
+	{0x0bda, 0x2838},
+	{0x0413, 0x6680},
+	{0x0413, 0x6f0f},
+	{0x0458, 0x707f},
+	{0x0ccd, 0x00a9},
+	{0x0ccd, 0x00b3},
+	{0x0ccd, 0x00b4},
+	{0x0ccd, 0x00b5},
+	{0x0ccd, 0x00b7},
+	{0x0ccd, 0x00b8},
+	{0x0ccd, 0x00b9},
+	{0x0ccd, 0x00c0},
+	{0x0ccd, 0x00c6},
+	{0x0ccd, 0x00d3},
+	{0x0ccd, 0x00d7},
+	{0x0ccd, 0x00e0},
+	{0x1554, 0x5020},
+	{0x15f4, 0x0131},
+	{0x15f4, 0x0133},
+	{0x185b, 0x0620},
+	{0x185b, 0x0650},
+	{0x185b, 0x0680},
+	{0x1b80, 0xd393},
+	{0x1b80, 0xd394},
+	{0x1b80, 0xd395},
+	{0x1b80, 0xd397},
+	{0x1b80, 0xd398},
+	{0x1b80, 0xd39d},
+	{0x1b80, 0xd3a4},
+	{0x1b80, 0xd3a8},
+	{0x1b80, 0xd3af},
+	{0x1b80, 0xd3b0},
+	{0x1d19, 0x1101},
+	{0x1d19, 0x1102},
+	{0x1d19, 0x1103},
+	{0x1d19, 0x1104},
+	{0x1f4d, 0xa803},
+	{0x1f4d, 0xb803},
+	{0x1f4d, 0xc803},
+	{0x1f4d, 0xd286},
+	{0x1f4d, 0xd803}
+};
+
+static int is_rtl(uint16_t v, uint16_t p)
+{
+	for (size_t i = 0; i < sizeof rtl_ids / sizeof rtl_ids[0]; i++)
+		if (rtl_ids[i][0] == v && rtl_ids[i][1] == p) return 1;
+	return 0;
+}
+
+static libusb_context *report_ctx(void)
+{
+	libusb_context *ctx = NULL;
+	if (libusb_init(&ctx) != 0) return NULL;
+#ifdef _WIN32
+	if (rtlsdr_use_usbdk) libusb_set_option(ctx, LIBUSB_OPTION_USE_USBDK);
+#endif
+	return ctx;
+}
+
+/* Step by step open test with libusb error names, to see exactly where access fails. */
+static void open_probe(void *sbp)
+{
+	sb_t *s = sbp;
+	libusb_context *ctx = report_ctx();
+	libusb_device **list = NULL;
+	if (!ctx) return;
+	ssize_t n = libusb_get_device_list(ctx, &list);
+	for (ssize_t i = 0; i < n; i++) {
+		struct libusb_device_descriptor dd;
+		if (libusb_get_device_descriptor(list[i], &dd) != 0 || !is_rtl(dd.idVendor, dd.idProduct)) continue;
+		libusb_device_handle *h = NULL;
+		int r = libusb_open(list[i], &h);
+		sb_printf(s, "open probe %04x:%04x: libusb_open = %s", dd.idVendor, dd.idProduct, libusb_error_name(r));
+		if (r == 0) {
+			int k = libusb_kernel_driver_active(h, 0);
+			int c = libusb_claim_interface(h, 0);
+			sb_printf(s, ", kernel_driver_active = %d, claim_interface(0) = %s", k, libusb_error_name(c));
+			if (c == 0) {
+				unsigned char v = 0x09;
+				int t = libusb_control_transfer(h, 0x40, 0, 0x2000, (1 << 8) | 0x10, &v, 1, 300);
+				sb_printf(s, ", control write = %s", t >= 0 ? "ok" : libusb_error_name(t));
+				libusb_release_interface(h, 0);
+			}
+			libusb_close(h);
+		}
+		sb_printf(s, "\n");
+	}
+	if (list) libusb_free_device_list(list, 1);
+	libusb_exit(ctx);
+}
 
 static void sb_printf(sb_t *s, const char *fmt, ...)
 {
@@ -95,7 +193,11 @@ static void rtl_detail(sb_t *s, int idx)
 	sb_printf(s, "\n== RTL2832 device %d: %s ==\n", idx, rtlsdr_get_device_name((uint32_t)idx));
 	sb_printf(s, "strings: \"%s\" \"%s\" \"%s\"\n", man, prod, ser);
 	rtlsdr_dev_t *d = NULL;
-	if (rtlsdr_open(&d, (uint32_t)idx) < 0 || !d) { sb_printf(s, "open failed (busy or no permission)\n"); return; }
+	if (rtlsdr_open(&d, (uint32_t)idx) < 0 || !d) {
+		sb_printf(s, "open failed (busy or no permission)\n");
+		open_probe(s);
+		return;
+	}
 	enum rtlsdr_tuner t = rtlsdr_get_tuner_type(d);
 	sb_printf(s, "tuner: %s (%d)\n", tuner_name(t), (int)t);
 	uint32_t rx = 0, tx = 0;
@@ -139,6 +241,26 @@ static void rtl_detail(sb_t *s, int idx)
 	for (int i = 0; i < 16; i++) sb_printf(s, " %02x", rtlsdr_demod_read_reg(d, 0, (uint16_t)i, 1) & 0xff);
 	sb_printf(s, "\n");
 	rtlsdr_close(d);
+}
+
+int dvb_find_rtl_usb(unsigned short *vid, unsigned short *pid, int max)
+{
+	libusb_context *ctx = report_ctx();
+	libusb_device **list = NULL;
+	int found = 0;
+	if (!ctx) return 0;
+	ssize_t n = libusb_get_device_list(ctx, &list);
+	for (ssize_t i = 0; i < n && found < max; i++) {
+		struct libusb_device_descriptor dd;
+		if (libusb_get_device_descriptor(list[i], &dd) == 0 && is_rtl(dd.idVendor, dd.idProduct)) {
+			vid[found] = dd.idVendor;
+			pid[found] = dd.idProduct;
+			found++;
+		}
+	}
+	if (list) libusb_free_device_list(list, 1);
+	libusb_exit(ctx);
+	return found;
 }
 
 int dvb_device_report(char *out, size_t cap)

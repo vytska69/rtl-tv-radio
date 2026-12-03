@@ -84,6 +84,7 @@ internal static unsafe class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvb_epg_snapshot(IntPtr c, out IntPtr events);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void dvb_epg_free(IntPtr events, int n);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvb_device_report(byte[] outp, nuint cap);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvb_find_rtl_usb([Out] ushort[] vid, [Out] ushort[] pid, int max);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr player_create(IntPtr vcb, PlayerEventCb ecb, IntPtr user);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void player_destroy(IntPtr p);
