@@ -38,3 +38,7 @@ android/keystore/
 android/keystore.properties
 *.jks
 .DS_Store
+
+# Android native build output (all modules)
+android/*/.cxx/
+android/*/build/
