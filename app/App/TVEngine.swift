@@ -517,6 +517,10 @@ final class TVEngine: ObservableObject {
                     if has && self.autoBoost && !self.boostedFreqs.contains(ch.freq) && !self.autoBoostTried.contains(ch.freq) {
                         self.currentID = TVEngine.weakMux(freq: ch.freq, bw: ch.bw, cnr: cnr).id
                         self.boostSignal(automatic: true)
+                    } else {
+                        // DX watch: keep listening while the user stays here; plays by itself when the signal allows
+                        self.say(tr("Watching this multiplex. It will start playing by itself when the signal improves."))
+                        self.be.q.asyncAfter(deadline: .now() + 2) { self.dxWatch(ch, lastCnr: cnr, n: 0) }
                     }
                 } else if let i = self.channels.firstIndex(where: { $0.id == ch.id }) {
                     // the signal improved: replace the placeholder with the real channels
@@ -565,6 +569,46 @@ final class TVEngine: ObservableObject {
             guard self.currentID == ch.id else { return }
             self.playState = locked ? .tuning : .noSignal
         }
+    }
+
+    /// One DX-watch step on the backend queue (non-blocking: re-schedules itself while the multiplex stays selected).
+    private func dxWatch(_ ch: Channel, lastCnr: Double, n: Int) {
+        guard let c = be.ctx, currentID(onBackendIs: ch.id), !boostingNow() else { return }
+        _ = dvb_wait_services(c, 1500)
+        let list = services(c, freq: ch.freq, bw: ch.bw)
+        var s = dvb_signal()
+        dvb_get_signal(c, &s)
+        if s.locked == 0 && n % 8 == 7 { dvb_restart_acquisition(c) }
+        let cnr = s.cnr, has = s.has_signal != 0, locked = s.locked != 0
+        let info = SignalInfo(locked: locked, hasSignal: has, strength: Int(s.strength), cnr: cnr, per: s.per,
+                              modulation: cString(s.modulation), codeRate: cString(s.code_rate), guard_: cString(s.guard), fft: cString(s.fft),
+                              freq: s.freq, bw: s.bw)
+        var spoken = lastCnr
+        DispatchQueue.main.async {
+            guard self.currentID == ch.id else { return }
+            self.signal = info
+            if !list.isEmpty, let i = self.channels.firstIndex(where: { $0.id == ch.id }) {
+                self.channels.remove(at: i)
+                self.channels.insert(contentsOf: list.filter { x in !self.channels.contains { $0.id == x.id } }, at: i)
+                self.saveChannels()
+                self.say(trf("%d services found.", list.count))
+                if let first = list.first(where: { !$0.scrambled }) { self.play(first) }
+            }
+        }
+        if !list.isEmpty { return }
+        // speak the quality every ~10 s when it changed by 1 dB or more
+        if n % 5 == 4, has, abs(cnr - lastCnr) >= 1 {
+            spoken = cnr
+            let t = trf("Quality %@ dB.", String(format: "%.0f", cnr))
+            DispatchQueue.main.async { if self.currentID == ch.id { self.say(t) } }
+        }
+        be.q.asyncAfter(deadline: .now() + 0.5) { self.dxWatch(ch, lastCnr: spoken, n: n + 1) }
+    }
+
+    private func boostingNow() -> Bool {
+        var b = false
+        DispatchQueue.main.sync { b = self.boosting }
+        return b
     }
 
     /// Reads currentID from main synchronously (cheap) to avoid starting stale channels.
@@ -939,7 +983,15 @@ final class TVEngine: ObservableObject {
             }
             let cancelled = self.be.cancelScan
             self.be.tunedFreq = 0
+            let (netCh, netLines) = self.networkChannels(c, found: found)
+            if !netCh.isEmpty {
+                let weakFreqs = Set(netCh.map(\.freq))
+                found.removeAll { $0.isWeakMux && weakFreqs.contains($0.freq) }
+                found.append(contentsOf: netCh)
+            }
             DispatchQueue.main.async {
+                self.scanLog.append(contentsOf: netLines)
+                for l in netLines { self.say(l) }
                 self.scanProgress = 1
                 self.scanning = false
                 self.finishScan(found: found, scanned: scannedFreqs, keepOthers: keepOthers || cancelled, previous: previous)
@@ -999,6 +1051,36 @@ final class TVEngine: ObservableObject {
     }
 
     func cancelScan() { be.cancelScan = true }
+
+    /// Channels of multiplexes that were too weak (or not found) but are announced by the strong ones
+    /// (NIT frequency + SDT "other" names). They are added to the list and play as soon as the signal allows.
+    private func networkChannels(_ c: OpaquePointer, found: [Channel]) -> ([Channel], [String]) {
+        var arr = [dvb_netsvc](repeating: dvb_netsvc(), count: 512)
+        let n = Int(dvb_get_network(c, &arr, 512))
+        var out: [Channel] = [], lines: [String] = []
+        let received = found.filter { !$0.isWeakMux }
+        var byFreq: [UInt32: [dvb_netsvc]] = [:]
+        for s in arr.prefix(n) where s.freq > 0 { byFreq[s.freq, default: []].append(s) }
+        for (nf, list) in byFreq.sorted(by: { $0.key < $1.key }) {
+            func near(_ f: UInt32) -> Bool { abs(Int64(f) - Int64(nf)) <= 250_000 }
+            if received.contains(where: { near($0.freq) }) { continue }        // already received normally
+            let freq = found.first(where: { $0.isWeakMux && near($0.freq) })?.freq ?? nf
+            var names: [String] = []
+            for s in list {
+                let type = Int(s.type)
+                let ch = Channel(freq: freq, bw: s.bw > 0 ? s.bw : 8_000_000, sid: s.sid, onid: s.onid, tsid: s.tsid,
+                                 name: cString(s.name), provider: cString(s.provider), type: type, lcn: Int(s.lcn),
+                                 scrambled: s.scrambled != 0, hasVideo: type != 0x02 && type != 0x0a, hasAudio: true)
+                if ch.sid == 0 || out.contains(where: { $0.id == ch.id }) { continue }
+                out.append(ch)
+                names.append(ch.name)
+            }
+            if !names.isEmpty {
+                lines.append(trf("%@ MHz (weak signal, from the network tables): %@", String(format: "%.1f", Double(freq) / 1e6), names.joined(separator: ", ")))
+            }
+        }
+        return (out, lines)
+    }
 
     /// A multiplex that was found but whose channels could not be read (signal too weak).
     static func weakMux(freq: UInt32, bw: UInt32, cnr: Double) -> Channel {

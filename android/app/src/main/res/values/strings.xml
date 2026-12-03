@@ -108,4 +108,11 @@
     <string name="boost_none">No better receiver settings were found. The signal is limited by the antenna.</string>
     <string name="boost_impossible">Signal boost is not possible: no signal on this frequency.</string>
     <string name="boost_removed">Signal boost removed for this multiplex.</string>
+    <string name="net_channels">%1$s MHz (weak signal, from the network tables): %2$s</string>
+    <string name="dx_watch">Watching this multiplex. It will start playing by itself when the signal improves.</string>
+    <string name="quality_now">Quality %1$s dB.</string>
+    <string name="aim_tone">Antenna aiming tone (pitch rises with quality)</string>
+    <string name="aim_tone_short">Aiming tone</string>
+    <string name="aim_tone_on">Aiming tone on. Higher pitch means better signal; a double beep means the picture works.</string>
+    <string name="aim_tone_off">Aiming tone off</string>
 </resources>

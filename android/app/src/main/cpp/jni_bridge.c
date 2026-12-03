@@ -120,6 +120,32 @@ JNIEXPORT void JNICALL FN(cancelBoost)(JNIEnv *env, jclass cls) { (void)env; (vo
 JNIEXPORT void JNICALL FN(restartAcquisition)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; dvb_restart_acquisition(CTX(c)); }
 JNIEXPORT jint JNICALL FN(waitServices)(JNIEnv *env, jclass cls, jlong c, jint ms) { (void)env; (void)cls; return dvb_wait_services(CTX(c), ms); }
 
+/* network directory (NIT + SDT other) as a JSON array */
+JNIEXPORT jstring JNICALL FN(network)(JNIEnv *env, jclass cls, jlong c)
+{
+	(void)cls;
+	static dvb_netsvc arr[512];
+	int n = dvb_get_network(CTX(c), arr, 512);
+	js j = {0};
+	js_raw(&j, "[");
+	for (int i = 0; i < n; i++) {
+		js_raw(&j, i ? ",{" : "{");
+		js_num(&j, "freq", arr[i].freq, 1);
+		js_num(&j, "bw", arr[i].bw, 0);
+		js_num(&j, "sid", arr[i].sid, 0);
+		js_num(&j, "onid", arr[i].onid, 0);
+		js_num(&j, "tsid", arr[i].tsid, 0);
+		js_num(&j, "lcn", arr[i].lcn, 0);
+		js_num(&j, "type", arr[i].type, 0);
+		js_num(&j, "scrambled", arr[i].scrambled, 0);
+		js_raw(&j, ",\"name\":"); js_str(&j, arr[i].name);
+		js_raw(&j, ",\"provider\":"); js_str(&j, arr[i].provider);
+		js_raw(&j, "}");
+	}
+	js_raw(&j, "]");
+	return js_finish(env, &j);
+}
+
 JNIEXPORT jstring JNICALL FN(signal)(JNIEnv *env, jclass cls, jlong c)
 {
 	(void)cls;

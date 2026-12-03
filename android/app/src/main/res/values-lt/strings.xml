@@ -108,4 +108,11 @@
     <string name="boost_none">Geresnių imtuvo nustatymų nerasta. Signalą riboja antena.</string>
     <string name="boost_impossible">Signalo sustiprinti neįmanoma: šiame dažnyje nėra signalo.</string>
     <string name="boost_removed">Šio multiplekso signalo stiprinimas pašalintas.</string>
+    <string name="net_channels">%1$s MHz (silpnas signalas, iš tinklo lentelių): %2$s</string>
+    <string name="dx_watch">Stebimas šis multipleksas. Kai signalas pagerės, jis įsijungs pats.</string>
+    <string name="quality_now">Kokybė %1$s dB.</string>
+    <string name="aim_tone">Antenos nukreipimo garsas (aukštesnis tonas – geresnis signalas)</string>
+    <string name="aim_tone_short">Nukreipimo garsas</string>
+    <string name="aim_tone_on">Nukreipimo garsas įjungtas. Kuo aukštesnis tonas, tuo geresnis signalas; dvigubas pyptelėjimas reiškia, kad vaizdas veikia.</string>
+    <string name="aim_tone_off">Nukreipimo garsas išjungtas</string>
 </resources>

@@ -124,6 +124,9 @@ public class ScanActivity extends Activity implements Engine.Listener {
         CheckBox speakSig = check(R.string.speak_signal, false);
         speakSig.setOnCheckedChangeListener((v, c) -> e.speakSignal = c);
         manualBox.addView(speakSig);
+        CheckBox tone = check(R.string.aim_tone, false);
+        tone.setOnCheckedChangeListener((v, c) -> e.setAimTone(c));
+        manualBox.addView(tone);
         LinearLayout exact = new LinearLayout(this);
         EditText freq = new EditText(this);
         freq.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
@@ -186,6 +189,7 @@ public class ScanActivity extends Activity implements Engine.Listener {
         e.removeListener(this);
         if (isFinishing()) {
             e.speakSignal = false;
+            e.setAimTone(false);
             e.tunerStop();
             if (e.scanning) e.cancelLongTask();
             boolean saved = false;

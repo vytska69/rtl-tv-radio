@@ -716,6 +716,13 @@ public sealed class Engine : INotifyPropertyChanged
                     if (i >= 0) { Channels[i] = Channel.WeakMux(ch.Freq, ch.Bw, cnr); SaveChannels(); }
                     // try to boost a weak multiplex once, then read its channels again
                     if (has && S.AutoBoost && !BoostedFreqs.Contains(ch.Freq) && !autoBoostTried.Contains(ch.Freq)) BoostSignal(true);
+                    else
+                    {
+                        Say(L10n.T("Watching this multiplex. It will start playing by itself when the signal improves."));
+                        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+                        t.Tick += (_, _) => { t.Stop(); DxWatch(ch, cnr, 0); };
+                        t.Start();
+                    }
                 }
                 else if (i >= 0)
                 {
@@ -1044,6 +1051,78 @@ public sealed class Engine : INotifyPropertyChanged
     public void CancelLongTask() => cancel = true;
 
     // ---- scanning ----
+    /// Channels of weak / missing multiplexes announced by the strong ones (NIT frequency + SDT other); backend thread.
+    unsafe List<Channel> NetworkChannels(List<Channel> found, List<string> lines)
+    {
+        var outl = new List<Channel>();
+        var arr = new Native.NetSvc[512];
+        int n = Native.dvb_get_network(ctx, arr, 512);
+        foreach (var g in arr.Take(n).Where(x => x.freq > 0).GroupBy(x => x.freq).OrderBy(x => x.Key))
+        {
+            uint nf = g.Key;
+            bool Near(uint f) => Math.Abs((long)f - nf) <= 250_000;
+            if (found.Any(x => !x.IsWeakMux && Near(x.Freq))) continue;
+            uint freq = found.FirstOrDefault(x => x.IsWeakMux && Near(x.Freq))?.Freq ?? nf;
+            var names = new List<string>();
+            foreach (var s0 in g)
+            {
+                var s = s0;
+                var ch = new Channel
+                {
+                    Freq = freq, Bw = s.bw > 0 ? s.bw : 8_000_000, Sid = s.sid, Onid = s.onid, Tsid = s.tsid, Lcn = s.lcn, Type = s.type,
+                    Scrambled = s.scrambled != 0, Name = Native.Str(s.name, 128), Provider = Native.Str(s.provider, 128),
+                    HasVideo = s.type != 0x02 && s.type != 0x0a, HasAudio = true
+                };
+                if (ch.Sid == 0 || outl.Any(x => x.Id == ch.Id)) continue;
+                outl.Add(ch);
+                names.Add(ch.Name);
+            }
+            if (names.Count > 0)
+                lines.Add(L10n.F("{0} MHz (weak signal, from the network tables): {0}", (freq / 1e6).ToString("0.0", CultureInfo.InvariantCulture), string.Join(", ", names)));
+        }
+        return outl;
+    }
+
+    /// DX watch: one step on the backend; re-schedules itself while the weak multiplex stays selected.
+    void DxWatch(Channel ch, double lastCnr, int n)
+    {
+        if (CurrentId != ch.Id || Boosting) return;
+        Q(() =>
+        {
+            if (ctx == IntPtr.Zero) return;
+            Native.dvb_wait_services(ctx, 1500);
+            var list = Services(ch.Freq, ch.Bw);
+            Native.dvb_get_signal(ctx, out var s);
+            if (s.locked == 0 && n % 8 == 7) Native.dvb_restart_acquisition(ctx);
+            double spoken = lastCnr;
+            bool speak = list.Count == 0 && n % 5 == 4 && s.has_signal != 0 && Math.Abs(s.cnr - lastCnr) >= 1;
+            if (speak) spoken = s.cnr;
+            var info = new SignalInfo { Locked = s.locked != 0, HasSignal = s.has_signal != 0, Strength = s.strength, Cnr = s.cnr, Per = s.per, Freq = s.freq, Bw = s.bw };
+            UI(() =>
+            {
+                if (CurrentId != ch.Id) return;
+                Signal = info;
+                if (list.Count > 0)
+                {
+                    int i = Channels.ToList().FindIndex(x => x.Id == ch.Id);
+                    if (i >= 0)
+                    {
+                        Channels.RemoveAt(i);
+                        foreach (var x in list.Where(x => !Channels.Any(y => y.Id == x.Id)).Reverse()) Channels.Insert(i, x);
+                        SaveChannels();
+                    }
+                    Say(L10n.F("{0} services found.", list.Count));
+                    if (list.FirstOrDefault(x => !x.Scrambled) is { } first) Play(first);
+                    return;
+                }
+                if (speak) Say(L10n.F("Quality {0} dB.", info.Cnr.ToString("0", CultureInfo.InvariantCulture)));
+                var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+                t.Tick += (_, _) => { t.Stop(); DxWatch(ch, spoken, n + 1); };
+                t.Start();
+            });
+        });
+    }
+
     unsafe List<Channel> Services(uint freq, uint bw)
     {
         var arr = new Native.Service[128];
@@ -1109,6 +1188,15 @@ public sealed class Engine : INotifyPropertyChanged
             }
             bool cancelled = cancel;
             tunedFreq = 0;
+            var netLines = new List<string>();
+            var netCh = NetworkChannels(found, netLines);
+            if (netCh.Count > 0)
+            {
+                var wf = netCh.Select(x => x.Freq).ToHashSet();
+                found.RemoveAll(x => x.IsWeakMux && wf.Contains(x.Freq));
+                found.AddRange(netCh);
+            }
+            foreach (var l in netLines) { slog.AppendLine(l); var ll = l; UI(() => { ScanLog.Add(ll); Say(ll); }); }
             slog.AppendLine(cancelled ? "cancelled" : $"done, {found.Count} found");
             try { File.WriteAllText(Path.Combine(DataDir, "scan.log"), slog.ToString()); } catch { }
             UI(() =>

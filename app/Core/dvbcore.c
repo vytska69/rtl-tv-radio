@@ -113,6 +113,10 @@ typedef struct {
 	int sdt_done;
 } mux_t;
 
+#define MAX_NET 512
+#define MAX_NETTS 64
+typedef struct { uint16_t onid, tsid; uint32_t freq, bw; } netts_t;
+
 typedef struct {
 	dvb_event e;
 	int used;
@@ -148,6 +152,11 @@ struct dvb_ctx {
 	int nev, evcap;
 	unsigned epg_ver, epg_sections;
 	int64_t tdt;
+	dvb_netsvc net[MAX_NET];
+	int nnet;
+	netts_t netts[MAX_NETTS];
+	int nnetts;
+	pthread_mutex_t net_lk;
 	int user_gain;
 	int def0a;          /* tuner reg 0x0a after init (filter calibration) */
 	dvb_tuning tun;
@@ -553,6 +562,123 @@ static void parse_eit(dvb_ctx *c, const uint8_t *s, int len)
 	}
 }
 
+/* ---- network directory ---- */
+
+static dvb_netsvc *net_get(dvb_ctx *c, uint16_t onid, uint16_t tsid, uint16_t sid)
+{
+	for (int i = 0; i < c->nnet; i++)
+		if (c->net[i].onid == onid && c->net[i].tsid == tsid && c->net[i].sid == sid) return &c->net[i];
+	if (c->nnet >= MAX_NET) return NULL;
+	dvb_netsvc *n = &c->net[c->nnet++];
+	memset(n, 0, sizeof *n);
+	n->onid = onid; n->tsid = tsid; n->sid = sid; n->lcn = -1;
+	return n;
+}
+
+static void netts_set(dvb_ctx *c, uint16_t onid, uint16_t tsid, uint32_t freq, uint32_t bw)
+{
+	for (int i = 0; i < c->nnetts; i++)
+		if (c->netts[i].onid == onid && c->netts[i].tsid == tsid) { c->netts[i].freq = freq; c->netts[i].bw = bw; return; }
+	if (c->nnetts >= MAX_NETTS) return;
+	c->netts[c->nnetts++] = (netts_t){onid, tsid, freq, bw};
+}
+
+/* SDT actual or other: names of services of transport stream onid/tsid */
+static void sdt_to_net(dvb_ctx *c, const uint8_t *s, const uint8_t *end, uint16_t tsid)
+{
+	uint16_t onid = (uint16_t)((s[8] << 8) | s[9]);
+	pthread_mutex_lock(&c->net_lk);
+	for (const uint8_t *p = s + 11; p + 5 <= end;) {
+		int sid = (p[0] << 8) | p[1];
+		int free_ca = (p[3] >> 4) & 1;
+		int dll = ((p[3] & 0x0f) << 8) | p[4];
+		const uint8_t *d = p + 5, *de = p + 5 + dll;
+		if (de > end) break;
+		dvb_netsvc *n = net_get(c, onid, tsid, (uint16_t)sid);
+		if (n) n->scrambled = free_ca;
+		while (n && d + 2 <= de) {
+			int tag = d[0], dl = d[1];
+			if (d + 2 + dl > de) break;
+			if (tag == 0x48 && dl >= 3) {
+				int pl = d[3];
+				if (4 + pl < 2 + dl) {
+					int nl = d[4 + pl];
+					n->type = d[2];
+					dvb_text(d + 4, pl, n->provider, sizeof n->provider);
+					if (5 + pl + nl <= 2 + dl) dvb_text(d + 5 + pl, nl, n->name, sizeof n->name);
+				}
+			}
+			d += 2 + dl;
+		}
+		p = de;
+	}
+	pthread_mutex_unlock(&c->net_lk);
+}
+
+/* NIT actual/other: frequency of every transport stream and logical channel numbers */
+static void nit_to_net(dvb_ctx *c, const uint8_t *s, const uint8_t *end)
+{
+	int ndl = ((s[8] & 0x0f) << 8) | s[9];
+	const uint8_t *p = s + 10 + ndl;
+	if (p + 2 > end) return;
+	int tsl = ((p[0] & 0x0f) << 8) | p[1];
+	p += 2;
+	const uint8_t *tend = p + tsl;
+	if (tend > end) tend = end;
+	pthread_mutex_lock(&c->net_lk);
+	while (p + 6 <= tend) {
+		uint16_t tsid = (uint16_t)((p[0] << 8) | p[1]), onid = (uint16_t)((p[2] << 8) | p[3]);
+		int tdl = ((p[4] & 0x0f) << 8) | p[5];
+		const uint8_t *d = p + 6, *de = p + 6 + tdl;
+		if (de > tend) break;
+		while (d + 2 <= de) {
+			int tag = d[0], dl = d[1];
+			if (d + 2 + dl > de) break;
+			if (tag == 0x5a && dl >= 5) {
+				uint32_t f = ((uint32_t)d[2] << 24) | ((uint32_t)d[3] << 16) | ((uint32_t)d[4] << 8) | d[5];
+				static const uint32_t bws[4] = {8000000, 7000000, 6000000, 5000000};
+				int bi = (d[6] >> 5) & 7;
+				if (f) netts_set(c, onid, tsid, f * 10, bi < 4 ? bws[bi] : 8000000);
+			} else if (tag == 0x83) {
+				for (int k = 0; k + 4 <= dl; k += 4) {
+					const uint8_t *q = d + 2 + k;
+					int lcn = ((q[2] & 0x03) << 8) | q[3];
+					dvb_netsvc *n = net_get(c, onid, tsid, (uint16_t)((q[0] << 8) | q[1]));
+					if (n && lcn > 0) n->lcn = lcn;
+				}
+			}
+			d += 2 + dl;
+		}
+		p = de;
+	}
+	pthread_mutex_unlock(&c->net_lk);
+}
+
+int dvb_get_network(dvb_ctx *c, dvb_netsvc *out, int max)
+{
+	int n = 0;
+	pthread_mutex_lock(&c->net_lk);
+	for (int i = 0; i < c->nnet && n < max; i++) {
+		dvb_netsvc v = c->net[i];
+		if (!v.name[0]) continue;                       /* only named services (from an SDT) */
+		v.freq = 0; v.bw = 0;
+		for (int k = 0; k < c->nnetts; k++)
+			if (c->netts[k].onid == v.onid && c->netts[k].tsid == v.tsid) { v.freq = c->netts[k].freq; v.bw = c->netts[k].bw; }
+		out[n++] = v;
+	}
+	pthread_mutex_unlock(&c->net_lk);
+	return n;
+}
+
+int dvb_network_muxes(dvb_ctx *c, uint32_t *freq, uint32_t *bw, int max)
+{
+	int n = 0;
+	pthread_mutex_lock(&c->net_lk);
+	for (int k = 0; k < c->nnetts && n < max; k++) { freq[n] = c->netts[k].freq; bw[n] = c->netts[k].bw; n++; }
+	pthread_mutex_unlock(&c->net_lk);
+	return n;
+}
+
 /* ---- section dispatch ---- */
 
 static void on_section(dvb_ctx *c, uint16_t pid, const uint8_t *s, int len)
@@ -604,7 +730,12 @@ static void on_section(dvb_ctx *c, uint16_t pid, const uint8_t *s, int len)
 		}
 		sv->have_pmt = 1;
 		if (c->sel_sid == ext) update_fwd(c);
+	} else if (pid == 0x11 && tid == 0x46) {
+		sdt_to_net(c, s, end, (uint16_t)ext);                /* SDT other: another multiplex */
+	} else if (pid == 0x10 && tid == 0x41) {
+		nit_to_net(c, s, end);                               /* NIT other network */
 	} else if (pid == 0x11 && tid == 0x42) {
+		sdt_to_net(c, s, end, (uint16_t)ext);
 		c->mux.onid = (s[8] << 8) | s[9];
 		for (const uint8_t *p = s + 11; p + 5 <= end;) {
 			int sid = (p[0] << 8) | p[1];
@@ -636,6 +767,7 @@ static void on_section(dvb_ctx *c, uint16_t pid, const uint8_t *s, int len)
 		uint32_t want = lastsec >= 31 ? 0xffffffffu : ((1u << (lastsec + 1)) - 1);
 		if ((c->mux.sdt_seen & want) == want) c->mux.sdt_done = 1;
 	} else if (pid == 0x10 && tid == 0x40) {
+		nit_to_net(c, s, end);
 		int ndl = ((s[8] & 0x0f) << 8) | s[9];
 		const uint8_t *p = s + 10 + ndl;
 		if (p + 2 > end) return;
@@ -887,6 +1019,7 @@ dvb_ctx *dvb_open(int index, int gain, int bias, char *err, size_t errlen)
 	pthread_mutex_init(&c->usb_lk, NULL);
 	pthread_mutex_init(&c->rx_lk, NULL);
 	pthread_mutex_init(&c->out_lk, NULL);
+	pthread_mutex_init(&c->net_lk, NULL);
 	c->sel_sid = -1;
 	c->discard = 1;
 	memset(c->last_cc, 0xff, sizeof c->last_cc);

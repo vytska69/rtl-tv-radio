@@ -75,6 +75,20 @@ void dvb_set_lna_mix(dvb_ctx *c, int lna, int mix);
 int dvb_tune(dvb_ctx *c, uint32_t freq_hz, uint32_t bw_hz, int timeout_ms);
 void dvb_get_signal(dvb_ctx *c, dvb_signal *s);
 /* re-run demod acquisition without retuning (after losing lock) */
+/* ---- network directory ----
+ * Channels of other multiplexes, learned from the strong ones: SDT "other" (names) + NIT (frequency of each
+ * transport stream, logical channel numbers). Lets weak multiplexes show their channels before they are received. */
+typedef struct {
+	uint32_t freq, bw;        /* 0 if the NIT gave no frequency for this transport stream */
+	uint16_t sid, onid, tsid;
+	int lcn, type, scrambled;
+	char name[128], provider[128];
+} dvb_netsvc;
+/* returns the number of services copied (all transport streams heard so far, kept across tunes) */
+int dvb_get_network(dvb_ctx *c, dvb_netsvc *out, int max);
+/* number of transport streams with a known frequency */
+int dvb_network_muxes(dvb_ctx *c, uint32_t *freq, uint32_t *bw, int max);
+
 /* ---- signal boost ----
  * Per-multiplex receiver settings found by dvb_boost(): tuner gain stages, image rejection trim, LO offset
  * (moves the signal inside the IF filter / away from spurs), IF filter shape and demodulator loops.

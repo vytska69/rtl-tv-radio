@@ -9,6 +9,17 @@ internal static unsafe class Native
     const string Dll = "rtltvcore.dll";
 
     [StructLayout(LayoutKind.Sequential)]
+    /// channel of another multiplex from the network tables (layout = dvb_netsvc)
+    public struct NetSvc
+    {
+        public uint freq, bw;
+        public ushort sid, onid, tsid;
+        public int lcn, type, scrambled;
+        public fixed byte name[128];
+        public fixed byte provider[128];
+    }
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvb_get_network(IntPtr c, [Out] NetSvc[] o, int max);
+
     public struct DevInfo
     {
         public int index;

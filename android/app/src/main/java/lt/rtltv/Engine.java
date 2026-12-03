@@ -99,6 +99,15 @@ final class Engine {
     final List<int[]> tunerPlan = new ArrayList<>(); // {freq, bw, channelNumber or 0}
     int tunerIndex;
     boolean tunerSeeking, tunerSpeak, speakSignal;
+    final AimTone aimTone = new AimTone();
+    /** faster signal polling while the aiming tone is on */
+    private void fastPoll() {
+        if (!aimTone.running()) return;
+        ui.postDelayed(this::fastPoll, 300);
+        if (dvb == 0 || deviceState != DeviceState.READY || boosting) return;
+        worker.execute(() -> { long hh = dvb; if (hh == 0) return; SignalInfo s = SignalInfo.parse(Native.signal(hh)); ui.post(() -> signal = s); });
+    }
+    void setAimTone(boolean on) { if (on) { aimTone.start(); fastPoll(); } else aimTone.stop(); }
     String manualMessage = "";
     final List<Channel> manualServices = new ArrayList<>();
 
@@ -470,6 +479,10 @@ final class Engine {
                         say(sg.has ? str(R.string.weak_mux_play, String.format(Locale.US, "%.0f", sg.cnr)) : str(R.string.no_signal), false);
                         if (i >= 0) { channels.set(i, weakMux(ch.freq, ch.bw, sg.cnr)); saveChannels(); }
                         if (sg.has && autoBoost() && !boostedFreqs.contains(ch.freq) && !autoBoostTried.contains(ch.freq)) boostSignal(true);
+                        else {
+                            say(str(R.string.dx_watch), false);
+                            ui.postDelayed(() -> dxWatch(ch, g, sg.cnr, 0), 2000);
+                        }
                     } else if (i >= 0) {
                         channels.remove(i);
                         int at = i;
@@ -803,7 +816,16 @@ final class Engine {
             }
             boolean cancelled = cancel;
             tunedFreq = 0;
+            List<String> netLines = new ArrayList<>();
+            List<Channel> netCh = networkChannels(found, netLines);
+            if (!netCh.isEmpty()) {
+                Set<Integer> wf = new HashSet<>();
+                for (Channel n : netCh) wf.add(n.freq);
+                found.removeIf(x -> x.isWeakMux() && wf.contains(x.freq));
+                found.addAll(netCh);
+            }
             ui.post(() -> {
+                for (String l : netLines) { scanLog.add(l); say(l, false); }
                 scanning = false;
                 scanProgress = scanMax;
                 finishScan(found, scanned, keepOthers || cancelled, previous);
@@ -811,6 +833,84 @@ final class Engine {
                 scanLog.add(msg);
                 say(msg, false);
                 changed();
+            });
+        });
+    }
+
+    /** channels of weak / missing multiplexes announced by the strong ones (NIT frequency + SDT other names); worker thread */
+    private List<Channel> networkChannels(List<Channel> found, List<String> lines) {
+        List<Channel> out = new ArrayList<>();
+        java.util.TreeMap<Integer, List<JSONObject>> byFreq = new java.util.TreeMap<>();
+        try {
+            JSONArray a = new JSONArray(Native.network(dvb));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                int f = o.optInt("freq");
+                if (f > 0) byFreq.computeIfAbsent(f, k -> new ArrayList<>()).add(o);
+            }
+        } catch (Exception ignored) { return out; }
+        for (java.util.Map.Entry<Integer, List<JSONObject>> e : byFreq.entrySet()) {
+            int nf = e.getKey();
+            boolean received = false;
+            int freq = nf;
+            for (Channel c : found) {
+                if (Math.abs(c.freq - nf) > 250_000) continue;
+                if (c.isWeakMux()) freq = c.freq; else received = true;
+            }
+            if (received) continue;
+            StringBuilder names = new StringBuilder();
+            for (JSONObject o : e.getValue()) {
+                Channel c = new Channel();
+                c.freq = freq; c.bw = o.optInt("bw") > 0 ? o.optInt("bw") : 8_000_000; c.sid = o.optInt("sid");
+                c.onid = o.optInt("onid"); c.tsid = o.optInt("tsid"); c.lcn = o.optInt("lcn", -1); c.type = o.optInt("type");
+                c.scrambled = o.optInt("scrambled") != 0; c.name = o.optString("name"); c.provider = o.optString("provider");
+                c.hasVideo = c.type != 0x02 && c.type != 0x0a; c.hasAudio = true;
+                if (c.sid == 0) continue;
+                boolean dup = false;
+                for (Channel x : out) if (x.id().equals(c.id())) dup = true;
+                if (dup) continue;
+                out.add(c);
+                names.append(names.length() > 0 ? ", " : "").append(c.name);
+            }
+            if (names.length() > 0) lines.add(str(R.string.net_channels, String.format(Locale.US, "%.1f", freq / 1e6), names.toString()));
+        }
+        return out;
+    }
+
+    /** DX watch: one step on the worker; re-schedules itself while the weak multiplex stays selected */
+    private void dxWatch(Channel ch, int g, double lastCnr, int n) {
+        worker.execute(() -> {
+            if (g != gen.get() || dvb == 0 || boosting || !ch.id().equals(currentId)) return;
+            Native.waitServices(dvb, 1500);
+            List<Channel> list = services(ch.freq, ch.bw);
+            SignalInfo s = SignalInfo.parse(Native.signal(dvb));
+            if (!s.locked && n % 8 == 7) Native.restartAcquisition(dvb);
+            double spoken = lastCnr;
+            if (list.isEmpty() && n % 5 == 4 && s.has && Math.abs(s.cnr - lastCnr) >= 1) {
+                spoken = s.cnr;
+                String t = str(R.string.quality_now, String.format(Locale.US, "%.0f", s.cnr));
+                ui.post(() -> { if (ch.id().equals(currentId)) say(t, false); });
+            }
+            double sp = spoken;
+            ui.post(() -> {
+                if (g != gen.get() || !ch.id().equals(currentId)) return;
+                signal = s;
+                if (!list.isEmpty()) {
+                    int i = -1;
+                    for (int k = 0; k < channels.size(); k++) if (channels.get(k).id().equals(ch.id())) i = k;
+                    if (i >= 0) {
+                        channels.remove(i);
+                        int at = i;
+                        for (Channel x : list) if (!isSaved(x)) channels.add(at++, x);
+                        saveChannels();
+                    }
+                    say(str(R.string.services_found, list.size()), false);
+                    for (Channel x : list) if (!x.scrambled) { play(x); break; }
+                    changed();
+                    return;
+                }
+                changed();
+                ui.postDelayed(() -> dxWatch(ch, g, sp, n + 1), 500);
             });
         });
     }

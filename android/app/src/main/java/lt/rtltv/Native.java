@@ -20,6 +20,8 @@ final class Native {
     static native void cancelBoost();
     static native int waitServices(long ctx, int ms);
     static native String signal(long ctx);
+    /** channels of other multiplexes from the network tables (NIT + SDT other), JSON array */
+    static native String network(long ctx);
     static native String services(long ctx);
     static native void startStream(long ctx, int sid, int writeFd);
     static native void stopStream(long ctx);
