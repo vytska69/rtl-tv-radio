@@ -42,3 +42,7 @@ android/keystore.properties
 # Android native build output (all modules)
 android/*/.cxx/
 android/*/build/
+
+# iOS
+ios/build/
+ios/RTLTVRemote.xcodeproj/

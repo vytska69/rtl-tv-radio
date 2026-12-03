@@ -139,7 +139,7 @@ final class Engine {
     boolean bias() { return prefs.getBoolean("bias", false); }
     boolean deinterlace() { return prefs.getBoolean("deinterlace", true); }
     boolean announce() { return prefs.getBoolean("announce", true); }
-    boolean autoBoost() { return prefs.getBoolean("autoBoost", true); }
+    boolean autoBoost() { return prefs.getBoolean("autoBoost", false); }
 
     // ---------------- signal boost ----------------
     /** per-frequency receiver profiles (double[18]); worker thread */

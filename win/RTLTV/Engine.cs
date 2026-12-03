@@ -38,7 +38,7 @@ public class Settings
     public double ScanStepMhz { get; set; } = 8;
     public int ScanBw { get; set; } = 8;
     public string TunerBand { get; set; } = "uhf";
-    public bool AutoBoost { get; set; } = true;
+    public bool AutoBoost { get; set; } = false;
     public bool PreferUsbDk { get; set; }
 }
 

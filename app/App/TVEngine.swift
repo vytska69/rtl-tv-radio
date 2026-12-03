@@ -60,6 +60,12 @@ final class Backend: @unchecked Sendable {
     var gen: Int { genLock.lock(); defer { genLock.unlock() }; return _gen }
     func bump() -> Int { genLock.lock(); defer { genLock.unlock() }; _gen += 1; return _gen }
     var unlockedPolls = 0
+    /// stream tee shared by the local player and the iPhone streamer
+    let tee: UnsafeMutablePointer<ts_tee> = {
+        let t = UnsafeMutablePointer<ts_tee>.allocate(capacity: 1)
+        t.initialize(to: ts_tee(player: nil, fd: -1, dropped: 0, written: 0, calls: 0))
+        return t
+    }()
     /// cancel flag read by the C boost loop
     let boostCancel = UnsafeMutablePointer<Int32>.allocate(capacity: 1)
     /// per-frequency boost profiles (backend copy)
@@ -127,6 +133,9 @@ final class TVEngine: ObservableObject {
     @Published var tunerIndex = 0
     @Published var tunerSeeking = false
     var tunerSpeak = false
+    /// iPhone sharing (HTTP/HLS server on the home network)
+    var share: ShareServer?
+    @Published var sharing = false
     @Published var boosting = false
     @Published var boostProgress = 0
     /// frequencies that have a saved boost profile
@@ -184,7 +193,7 @@ final class TVEngine: ObservableObject {
         defaults.string(forKey: "audioLanguage") ?? (L10n.isLithuanian ? "lit" : "eng")
     }
     var announce: Bool { defaults.object(forKey: "announce") as? Bool ?? true }
-    var autoBoost: Bool { defaults.object(forKey: "autoBoost") as? Bool ?? true }
+    var autoBoost: Bool { defaults.object(forKey: "autoBoost") as? Bool ?? false }
     var startLast: Bool { defaults.object(forKey: "startLast") as? Bool ?? true }
     var recordingsFolder: URL {
         if let p = defaults.string(forKey: "recordingsPath"), !p.isEmpty { return URL(fileURLWithPath: p) }
@@ -207,6 +216,7 @@ final class TVEngine: ObservableObject {
         started = true
         loadChannels()
         loadProfiles()
+        if shareEnabled { setSharing(true) }
         loadEPG()
         openDevice()
         signalTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.pollSignal() }
@@ -220,7 +230,7 @@ final class TVEngine: ObservableObject {
         saveEPGNow()
         be.q.sync {
             if let c = be.ctx { dvb_record_stop(c); dvb_select_service(c, -1, nil, nil) }
-            if let p = be.player { player_destroy(p); be.player = nil }
+            if let p = be.player { be.tee.pointee.player = nil; player_destroy(p); be.player = nil }
             if let c = be.ctx { dvb_close(c); be.ctx = nil }
         }
     }
@@ -238,7 +248,7 @@ final class TVEngine: ObservableObject {
         deviceState = .connecting
         let idx = deviceIndex, gain = gainAuto ? -1 : Int32(gainDB * 10), bias = biasTee
         be.q.async {
-            if let p = self.be.player { player_destroy(p); self.be.player = nil }
+            if let p = self.be.player { self.be.tee.pointee.player = nil; player_destroy(p); self.be.player = nil }
             if let c = self.be.ctx { dvb_close(c); self.be.ctx = nil }
             self.be.tunedFreq = 0
             var arr = [dvb_devinfo](repeating: dvb_devinfo(), count: 8)
@@ -421,7 +431,7 @@ final class TVEngine: ObservableObject {
         be.q.async {
             guard let c = self.be.ctx else { return }
             dvb_select_service(c, -1, nil, nil)
-            if let p = self.be.player { player_destroy(p); self.be.player = nil }
+            if let p = self.be.player { self.be.tee.pointee.player = nil; player_destroy(p); self.be.player = nil }
             self.be.tunedFreq = 0
             var t = dvb_tuning()
             let me = Unmanaged.passUnretained(self).toOpaque()
@@ -457,6 +467,25 @@ final class TVEngine: ObservableObject {
 
     func cancelBoost() { be.boostCancel.pointee = 1 }
 
+    // MARK: - iPhone sharing
+
+    var shareEnabled: Bool { defaults.bool(forKey: "shareEnabled") }
+
+    func setSharing(_ on: Bool) {
+        defaults.set(on, forKey: "shareEnabled")
+        if on {
+            if share == nil { share = ShareServer(engine: self) }
+            share?.start()
+        } else {
+            share?.stop()
+        }
+        sharing = on
+    }
+
+    /// connect (fd >= 0) or disconnect (-1) the iPhone streamer pipe to the transport stream tee
+    func attachStreamer(fd: Int32) { be.tee.pointee.fd = fd }
+    var teeStats: (calls: UInt, written: UInt, dropped: UInt, fd: Int32) { (be.tee.pointee.calls, be.tee.pointee.written, be.tee.pointee.dropped, be.tee.pointee.fd) }
+
     func resetBoost() {
         guard let cur = current else { return }
         be.q.async {
@@ -488,7 +517,7 @@ final class TVEngine: ObservableObject {
         dlog("startChannel \(ch.name) tuned=\(be.tunedFreq)")
         guard let c = be.ctx else { return }
         dvb_select_service(c, -1, nil, nil)
-        if let p = be.player { player_destroy(p); be.player = nil }
+        if let p = be.player { be.tee.pointee.player = nil; player_destroy(p); be.player = nil }
         sink.clear()
 
         if ch.isWeakMux {
@@ -566,7 +595,9 @@ final class TVEngine: ObservableObject {
         player_set_volume(p, Float(muted ? 0 : volume))
         player_set_subtitles(p, subtitlesDefault ? 1 : 0)
         be.player = p
-        dvb_select_service(c, Int32(ch.sid), player_feed, UnsafeMutableRawPointer(p))
+        be.tee.pointee.player = UnsafeMutableRawPointer(p)
+        dvb_select_service(c, Int32(ch.sid), ts_tee_cb, UnsafeMutableRawPointer(be.tee))
+        DispatchQueue.main.async { self.share?.channelChanged() }
         DispatchQueue.main.async {
             guard self.currentID == ch.id else { return }
             self.playState = locked ? .tuning : .noSignal
@@ -663,7 +694,7 @@ final class TVEngine: ObservableObject {
         stopRecording()
         be.q.async {
             if let c = self.be.ctx { dvb_select_service(c, -1, nil, nil) }
-            if let p = self.be.player { player_destroy(p); self.be.player = nil }
+            if let p = self.be.player { self.be.tee.pointee.player = nil; player_destroy(p); self.be.player = nil }
         }
         sink.clear()
     }
@@ -903,7 +934,7 @@ final class TVEngine: ObservableObject {
         be.q.async {
             guard let c = self.be.ctx else { return }
             dvb_select_service(c, -1, nil, nil)
-            if let p = self.be.player { player_destroy(p); self.be.player = nil }
+            if let p = self.be.player { self.be.tee.pointee.player = nil; player_destroy(p); self.be.player = nil }
             for (i, m) in muxes.enumerated() {
                 if self.be.cancelScan { break }
                 DispatchQueue.main.async { self.epgGrabProgress = (i + 1, muxes.count) }
@@ -948,7 +979,7 @@ final class TVEngine: ObservableObject {
         be.q.async {
             guard let c = self.be.ctx else { return }
             dvb_select_service(c, -1, nil, nil)
-            if let p = self.be.player { player_destroy(p); self.be.player = nil }
+            if let p = self.be.player { self.be.tee.pointee.player = nil; player_destroy(p); self.be.player = nil }
             self.sink.clear()
             var found: [Channel] = []
             var scannedFreqs = Set<UInt32>()
@@ -1109,7 +1140,7 @@ final class TVEngine: ObservableObject {
         let os = ProcessInfo.processInfo.operatingSystemVersionString
         be.q.async {
             if let c = self.be.ctx { dvb_select_service(c, -1, nil, nil) }
-            if let p = self.be.player { player_destroy(p); self.be.player = nil }
+            if let p = self.be.player { self.be.tee.pointee.player = nil; player_destroy(p); self.be.player = nil }
             if let c = self.be.ctx { dvb_close(c); self.be.ctx = nil }
             self.be.tunedFreq = 0
             var buf = [CChar](repeating: 0, count: 256 * 1024)
@@ -1280,7 +1311,7 @@ final class TVEngine: ObservableObject {
         be.q.async {
             guard let c = self.be.ctx else { return }
             dvb_select_service(c, -1, nil, nil)
-            if let p = self.be.player { player_destroy(p); self.be.player = nil }
+            if let p = self.be.player { self.be.tee.pointee.player = nil; player_destroy(p); self.be.player = nil }
             self.sink.clear()
             let locked = self.tuneP(c, f, bw, 3000) == 1
             self.be.tunedFreq = f
