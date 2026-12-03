@@ -52,8 +52,21 @@ static void f1_config(int cfg /* 0..2 */, int fft8k)
 	wr(0x1d5, 14, 0, (int)(R7[cfg] * 7 * 2048 * 8 / (1000 * bwc)));
 }
 
+static uint32_t FREQ;
+/* tuner configs:  g:TENTHS (manual gain)  lm:L,M,V (LNA, mixer, VGA index)  lpf:N  hpf:N  imr:P,G  lo:HZ */
 static void apply(const char *name, int fft8k)
 {
+	int a1, a2, a3;
+	/* back to the normal state first */
+	dvb_set_tuning(c, NULL);
+	dvb_set_gain(c, -1);
+	dvb_tune_offset(c, FREQ, 8000000, strncmp(name, "lo:", 3) ? 0 : atoi(name + 3), 3000);
+	dvb_tuner_reg(c, 0x0b, 0x0b, 0xef);
+	if (sscanf(name, "g:%d", &a1) == 1) dvb_set_gain(c, a1);
+	else if (sscanf(name, "lm:%d,%d,%d", &a1, &a2, &a3) == 3) { dvb_set_gain(c, 496); dvb_set_lna_mix(c, a1, a2); dvb_tuner_reg(c, 0x0c, a3, 0x0f); }
+	else if (sscanf(name, "lpf:%d", &a1) == 1) dvb_tuner_reg(c, 0x0b, a1 << 5, 0xe0);
+	else if (sscanf(name, "hpf:%d", &a1) == 1) dvb_tuner_reg(c, 0x0b, a1, 0x0f);
+	else if (sscanf(name, "imr:%d,%d", &a1, &a2) == 2) { dvb_tuner_reg(c, 0x08, a1, 0x3f); dvb_tuner_reg(c, 0x09, a2, 0x3f); }
 	f1_reset();
 	if (!strcmp(name, "f1c1")) f1_config(0, fft8k);
 	else if (!strcmp(name, "f1c2")) f1_config(1, fft8k);
@@ -86,7 +99,8 @@ int main(int argc, char **argv)
 	char err[64];
 	c = dvb_open(0, -1, 0, err, sizeof err);
 	if (!c) { printf("open: %s\n", err); return 1; }
-	dvb_tune(c, (uint32_t)(mhz * 1e6), 8000000, 4000);
+	FREQ = (uint32_t)(mhz * 1e6);
+	dvb_tune(c, FREQ, 8000000, 4000);
 	sleep(2);
 	int fft8k = (rd(0x351, 2, 2) == 1);
 	printf("%.1f MHz, FFT %s, %d s x %d rounds per config. Function 1 criterion now: reg0=%d reg1=%d\n",
