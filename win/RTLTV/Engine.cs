@@ -248,14 +248,21 @@ public sealed class Engine : INotifyPropertyChanged
             tunedFreq = 0;
             var err = new byte[64];
             bool dk = UsbDkInstalled();
-            var order = preferDk && dk ? new[] { 1, 0 } : dk ? new[] { 0, 1 } : new[] { 0 };
+            // WinUSB always first: a UsbDk attempt on a dongle that already has WinUSB makes Windows re-enumerate
+            // it, so it vanishes for a few seconds and the WinUSB attempt right after finds nothing ("not found").
+            // So: WinUSB, then (dongle may be re-enumerating, e.g. after a device report) WinUSB again after 3 s,
+            // and UsbDk only as the last resort.
+            _ = preferDk;
+            var order = dk ? new[] { 0, 2, 1 } : new[] { 0, 2 };
             IntPtr c = IntPtr.Zero;
             string errStr = "", best = "";
             static int Rank(string e) => e == "busy" ? 3 : e == "unsupported-tuner" ? 2 : e.Length > 0 ? 1 : 0;
             int n = 0;
             var names = new List<string>();
-            foreach (var mode in order)
+            foreach (var step in order)
             {
+                int mode = step == 1 ? 1 : 0;
+                if (step == 2) Thread.Sleep(3000);
                 Native.dvb_set_usbdk(mode);
                 var arr = new Native.DevInfo[8];
                 n = Native.dvb_list_devices(arr, 8);
