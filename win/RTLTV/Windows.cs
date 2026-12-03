@@ -491,3 +491,37 @@ public sealed class ReportWindow : Window
         Loaded += (_, _) => e.MakeDeviceReport(text => { tb.Text = text; tb.Focus(); });
     }
 }
+
+/// Read-only text with Copy / Save / Close (driver installation log).
+public sealed class TextWindow : Window
+{
+    public TextWindow(string title, string text)
+    {
+        Title = title;
+        Width = 820; Height = 620;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        var tb = Ui.ReadOnlyText(text);
+        tb.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+        tb.TextWrapping = TextWrapping.NoWrap;
+        AutomationProperties.SetName(tb, title);
+        var info = Ui.Label(L10n.T("The log has been copied to the clipboard. Paste it into a message so the problem can be found."));
+        var copy = Ui.Btn(L10n.T("Copy again"), () => { try { Clipboard.SetText(tb.Text); } catch { } });
+        var save = Ui.Btn(L10n.T("Save…"), () =>
+        {
+            var d = new Microsoft.Win32.SaveFileDialog { FileName = "rtltv-driver-install.txt", Filter = "Text|*.txt" };
+            if (d.ShowDialog() == true) File.WriteAllText(d.FileName, tb.Text);
+        });
+        var close = Ui.Btn(L10n.T("Close"), Close);
+        close.IsCancel = true;
+        var dock = new DockPanel { Margin = new Thickness(10) };
+        DockPanel.SetDock(info, Dock.Top);
+        var r = Ui.Row(copy, save, close);
+        r.HorizontalAlignment = HorizontalAlignment.Right;
+        DockPanel.SetDock(r, Dock.Bottom);
+        dock.Children.Add(info);
+        dock.Children.Add(r);
+        dock.Children.Add(tb);
+        Content = dock;
+        Loaded += (_, _) => { tb.Focus(); tb.CaretIndex = 0; };
+    }
+}

@@ -233,7 +233,9 @@ public sealed class Engine : INotifyPropertyChanged
         catch { return false; }
     }
 
-    public unsafe void OpenDevice()
+    public void OpenDevice() => OpenDevice(null);
+
+    public unsafe void OpenDevice(Action? after)
     {
         DeviceState = DeviceState.Connecting;
         int idx = S.DeviceIndex, gain = S.GainAuto ? -1 : (int)(S.GainDb * 10);
@@ -282,64 +284,188 @@ public sealed class Engine : INotifyPropertyChanged
                 else if (errStr == "busy") DeviceState = dk ? DeviceState.Busy : DeviceState.DriverMissing;
                 else if (errStr == "unsupported-tuner") DeviceState = DeviceState.Unsupported;
                 else DeviceState = DeviceState.NoDevice;
+                after?.Invoke();
             });
         });
     }
 
     /// Installs the USB driver. Preferred: WinUSB for the connected dongle with libwdi (wdi-simple, silent,
     /// administrator permission only) – the same driver Zadig installs. Fallback: the signed UsbDk driver.
-    public void InstallDriver()
+    public static string DriverLogPath => Path.Combine(DataDir, "driver-install.log");
+    /// raised with (title, text) when a text should be shown to the user in a window
+    public event Action<string, string>? ShowText;
+
+    static void DLog(string s)
+    {
+        try { File.AppendAllText(DriverLogPath, s.EndsWith('\n') ? s : s + "\n"); } catch { }
+    }
+
+    /// USB devices from pnputil, only the Realtek (VID_0BDA) ones, or all USB devices if none
+    static string PnpRtl()
+    {
+        var all = PnpList();
+        var blocks = all.Split("\n\n").Where(b => b.Contains("VID_0BDA", StringComparison.OrdinalIgnoreCase)).ToList();
+        return blocks.Count > 0 ? string.Join("\n\n", blocks) : "(no VID_0BDA device in pnputil)\n" + all;
+    }
+
+    static string RtlSeen()
+    {
+        try
+        {
+            var vids = new ushort[8]; var pids = new ushort[8];
+            Native.dvb_set_usbdk(0);
+            int n = Native.dvb_find_rtl_usb(vids, pids, 8);
+            var arr = new Native.DevInfo[8];
+            int m = Native.dvb_list_devices(arr, 8);
+            return $"libusb sees {n} RTL2832 USB device(s){(n > 0 ? ": " + string.Join(", ", Enumerable.Range(0, n).Select(k => $"{vids[k]:x4}:{pids[k]:x4}")) : "")}, librtlsdr lists {m}";
+        }
+        catch (Exception ex) { return "libusb check failed: " + ex.Message; }
+    }
+
+    public void InstallDriver() => InstallDriver(true);
+
+    /// Installs the USB driver and writes everything to driver-install.log, which is shown and copied afterwards.
+    /// Preferred: WinUSB for the connected dongle with libwdi (wdi-simple) – the same driver Zadig installs.
+    /// Fallback: the signed UsbDk driver. During installation Windows re-enumerates the dongle (it disconnects
+    /// for a few seconds) – we wait for it to come back before opening it.
+    public void InstallDriver(bool show)
     {
         var wdi = Path.Combine(AppContext.BaseDirectory, "driver", "wdi-simple.exe");
         var msi = Path.Combine(AppContext.BaseDirectory, "driver", "UsbDk_1.0.22_x64.msi");
         Say(L10n.T("Installing driver…"));
+        Q(() =>
+        {
+            // release the dongle so the driver can be replaced
+            if (player != IntPtr.Zero) { Native.player_destroy(player); player = IntPtr.Zero; }
+            if (ctx != IntPtr.Zero) { Native.dvb_close(ctx); ctx = IntPtr.Zero; }
+            tunedFreq = 0;
+        });
         Task.Run(() =>
         {
             bool ok = false;
+            try { File.WriteAllText(DriverLogPath, ""); } catch { }
+            DLog($"RTL TV driver installation log, {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+            DLog($"{RuntimeInformation.OSDescription}, {RuntimeInformation.OSArchitecture}, app {AppContext.BaseDirectory}");
+            DLog($"wdi-simple: {(File.Exists(wdi) ? "present" : "MISSING")}, UsbDk msi: {(File.Exists(msi) ? "present" : "MISSING")}, UsbDk installed: {UsbDkInstalled()}");
+            DLog("\n=== BEFORE ===\n" + RtlSeen() + "\n" + PnpRtl());
             try
             {
                 if (File.Exists(wdi))
                 {
                     var vids = new ushort[8]; var pids = new ushort[8];
                     int n = 0;
-                    try { Native.dvb_set_usbdk(0); n = Native.dvb_find_rtl_usb(vids, pids, 8); } catch (Exception ex) { Log("find: " + ex.Message); }
-                    if (n == 0) { vids[0] = 0x0bda; pids[0] = 0x2838; n = 1; }
-                    for (int i = 0; i < n; i++)
+                    try { Native.dvb_set_usbdk(0); n = Native.dvb_find_rtl_usb(vids, pids, 8); } catch (Exception ex) { DLog("find: " + ex.Message); }
+                    if (n == 0) { vids[0] = 0x0bda; pids[0] = 0x2838; n = 1; DLog("no RTL2832 seen by libusb – trying 0bda:2838"); }
+                    var dest = Path.Combine(Path.GetTempPath(), "rtltv-driver");
+                    var bat = Path.Combine(DataDir, "driver-install.cmd");
+                    var log = DriverLogPath;
+                    for (int i = 0; i < n && !ok; i++)
                     {
-                        var dest = Path.Combine(Path.GetTempPath(), "rtltv-driver");
-                        string common = $"--name \"RTL-SDR (RTL2832U)\" --manufacturer \"RTL TV\" --vid 0x{vids[i]:X4} --pid 0x{pids[i]:X4} --type 0 --dest \"{dest}\" --silent --stealth-cert --timeout 120000";
-                        // The dongle is composite: interface 0 = TV/SDR data (MI_00), interface 1 = infrared remote (MI_01,
-                        // shows up as an unknown device without a driver). WinUSB goes on interface 0 – that is what counts –
-                        // and also on interface 1 so Device Manager is clean. One elevated cmd = one administrator prompt.
-                        // Fallback without --iid for dongles that are not composite.
-                        string q(string x) => $"\"{wdi}\" {x}";
-                        foreach (var cmd in new[] { $"{q(common + " --iid 0")} && ({q(common + " --iid 1")} & exit /b 0)", q(common) })
+                        // no --silent: we want wdi-simple's messages; --log 0 = most detail
+                        string common = $"--name \"RTL-SDR (RTL2832U)\" --manufacturer \"RTL TV\" --vid 0x{vids[i]:X4} --pid 0x{pids[i]:X4} --type 0 --dest \"{dest}\" --stealth-cert --timeout 120000 --log 0";
+                        // interface 0 = TV/SDR data (needed), interface 1 = infrared remote (MI_01, cosmetic);
+                        // without --iid as a fallback for non-composite dongles. One batch = one administrator prompt.
+                        var b = new System.Text.StringBuilder();
+                        b.AppendLine("@echo off");
+                        b.AppendLine("chcp 65001 >nul");
+                        b.AppendLine($">>\"{log}\" echo.");
+                        b.AppendLine($">>\"{log}\" echo === wdi-simple interface 0, %date% %time% ===");
+                        b.AppendLine($"\"{wdi}\" {common} --iid 0 >>\"{log}\" 2>&1");
+                        b.AppendLine("set R=%errorlevel%");
+                        b.AppendLine($">>\"{log}\" echo exit code %R%");
+                        b.AppendLine("if not \"%R%\"==\"0\" goto plain");
+                        b.AppendLine($">>\"{log}\" echo === wdi-simple interface 1 (infrared, optional) ===");
+                        b.AppendLine($"\"{wdi}\" {common} --iid 1 >>\"{log}\" 2>&1");
+                        b.AppendLine($">>\"{log}\" echo exit code %errorlevel%");
+                        b.AppendLine("exit /b 0");
+                        b.AppendLine(":plain");
+                        b.AppendLine($">>\"{log}\" echo === wdi-simple without interface number ===");
+                        b.AppendLine($"\"{wdi}\" {common} >>\"{log}\" 2>&1");
+                        b.AppendLine("set R=%errorlevel%");
+                        b.AppendLine($">>\"{log}\" echo exit code %R%");
+                        b.AppendLine("exit /b %R%");
+                        File.WriteAllText(bat, b.ToString());
+                        DLog($"\n=== installing WinUSB for {vids[i]:x4}:{pids[i]:x4} (administrator prompt) ===");
+                        try
                         {
-                            var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/s /c \"{cmd}\"")
+                            var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c \"\"{bat}\"\"")
                                 { UseShellExecute = true, Verb = "runas", WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden });
                             p?.WaitForExit();
-                            Log($"driver: {cmd} -> {p?.ExitCode}");
-                            if (p?.ExitCode == 0) { ok = true; break; }
+                            DLog($"result: exit code {p?.ExitCode}");
+                            if (p?.ExitCode == 0) ok = true;
                         }
+                        catch (System.ComponentModel.Win32Exception ex) { DLog("administrator prompt refused or failed: " + ex.Message); }
                     }
                     if (ok) { S.PreferUsbDk = false; SaveSettings(); }
                 }
                 if (!ok && File.Exists(msi))
                 {
-                    var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("msiexec.exe", $"/i \"{msi}\" /passive /norestart")
-                    { UseShellExecute = true, Verb = "runas" });
-                    p?.WaitForExit();
-                    ok = p?.ExitCode is 0 or 3010;
+                    DLog("\n=== WinUSB failed – installing UsbDk ===");
+                    var ulog = Path.Combine(DataDir, "usbdk-msi.log");
+                    try
+                    {
+                        var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("msiexec.exe", $"/i \"{msi}\" /passive /norestart /l*v \"{ulog}\"")
+                        { UseShellExecute = true, Verb = "runas" });
+                        p?.WaitForExit();
+                        ok = p?.ExitCode is 0 or 3010;
+                        DLog($"msiexec exit code {p?.ExitCode}");
+                        try { foreach (var l in File.ReadAllLines(ulog).Where(l => l.Contains("Return value 3") || l.Contains("error", StringComparison.OrdinalIgnoreCase)).Take(30)) DLog("  " + l); } catch { }
+                    }
+                    catch (System.ComponentModel.Win32Exception ex) { DLog("administrator prompt refused or failed: " + ex.Message); }
                     if (ok) { S.PreferUsbDk = true; SaveSettings(); }
                 }
             }
-            catch (Exception e) { Log("driver install: " + e.Message); }
+            catch (Exception e) { DLog("driver install exception: " + e); }
+
+            // the dongle drops off the bus while the driver is swapped – wait up to 30 s for it to come back
+            if (ok)
+            {
+                UI(() => Say(L10n.T("Waiting for the receiver to reconnect…")));
+                DLog("\n=== waiting for the receiver to reconnect ===");
+                for (int k = 0; k < 30; k++)
+                {
+                    Thread.Sleep(1000);
+                    var seen = RtlSeen();
+                    if (k % 5 == 4 || !seen.StartsWith("libusb sees 0")) DLog($"{k + 1} s: {seen}");
+                    if (!seen.StartsWith("libusb sees 0") && k >= 2) break;
+                }
+            }
+            DLog("\n=== AFTER ===\n" + RtlSeen() + "\n" + PnpRtl());
             UI(() =>
             {
                 Say(ok ? L10n.T("Driver installed. Reconnect the receiver if it is not found.") : L10n.T("Driver installation failed or was cancelled."));
-                if (ok) OpenDevice();
+                OpenDevice(() =>
+                {
+                    DLog($"\n=== opening the receiver: {DeviceState} ===");
+                    try
+                    {
+                        var lines = File.ReadAllLines(Path.Combine(DataDir, "log.txt"));
+                        foreach (var l in lines.Skip(Math.Max(0, lines.Length - 6))) DLog("  " + l);
+                    }
+                    catch { }
+                    string text = "";
+                    try { text = File.ReadAllText(DriverLogPath); } catch { }
+                    try { Clipboard.SetText(text); } catch { }
+                    if (show) ShowText?.Invoke(L10n.T("Driver installation log"), text);
+                    Say(L10n.T("Driver installation log copied to the clipboard."));
+                });
             });
         });
+    }
+
+    /// log written by the setup program (installer) when it installed the driver
+    static string SetupDriverLog()
+    {
+        try { return "\n--- driver installed by the setup program ---\n" + File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "driver", "setup-driver.log")); }
+        catch { return ""; }
+    }
+
+    public void ShowDriverLog()
+    {
+        string text;
+        try { text = File.ReadAllText(DriverLogPath); } catch { text = L10n.T("The driver has not been installed from this app yet."); }
+        text += SetupDriverLog();
+        ShowText?.Invoke(L10n.T("Driver installation log"), text);
     }
 
     public void ApplyGain()
@@ -1021,6 +1147,8 @@ public sealed class Engine : INotifyPropertyChanged
                 sb.AppendLine($"--- backend: {(mode == 1 ? "UsbDk" : "WinUSB")} ---");
                 sb.AppendLine(System.Text.Encoding.UTF8.GetString(buf, 0, Math.Max(0, n)));
             }
+            try { sb.AppendLine("--- driver installation log ---"); sb.AppendLine(File.ReadAllText(DriverLogPath)); } catch { sb.AppendLine("(none)"); }
+            sb.AppendLine(SetupDriverLog());
             sb.AppendLine("--- Windows USB devices (PnP) ---");
             sb.AppendLine(PnpList());
             try

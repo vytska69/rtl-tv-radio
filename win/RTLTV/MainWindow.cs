@@ -59,6 +59,7 @@ public sealed class MainWindow : Window
 
         engine.Announce += t => Ui.Announce(this, t);
         engine.PropertyChanged += OnEngineChanged;
+        engine.ShowText += (t, s) => new TextWindow(t, s) { Owner = this }.ShowDialog();
         engine.Channels.CollectionChanged += (_, _) => RefreshList();
         engine.EpgChanged += () => { if (!list.IsKeyboardFocusWithin) RefreshList(); UpdateNow(); };
 
@@ -68,6 +69,8 @@ public sealed class MainWindow : Window
             Ui.Item(L10n.T("TV guide"), OpenEpg, "Ctrl+G"),
             Ui.Item(L10n.T("Settings"), OpenSettings, "Ctrl+,"),
             Ui.Item(L10n.T("Copy device report"), OpenReport),
+            Ui.Item(L10n.T("Install driver"), engine.InstallDriver),
+            Ui.Item(L10n.T("Driver installation log"), engine.ShowDriverLog),
             new Separator(),
             Ui.Item(L10n.T("Quit"), Close, "Alt+F4")));
         menu.Items.Add(Ui.Menu(L10n.T("Channel"),
