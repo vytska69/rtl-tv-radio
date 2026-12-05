@@ -46,6 +46,8 @@ struct TVCommands: Commands {
             Button(tr("Channel info")) { engine.showInfo = true }
                 .keyboardShortcut("i", modifiers: .command)
                 .disabled(engine.currentID == nil)
+            Button(engine.aiming ? tr("Stop aiming tone") : tr("Aiming tone")) { engine.aiming.toggle() }
+                .keyboardShortcut("t", modifiers: .command)
             Divider()
             Button(engine.boosting ? tr("Stop signal boost") : tr("Boost signal")) {
                 if engine.boosting { engine.cancelBoost() } else { engine.boostSignal() }

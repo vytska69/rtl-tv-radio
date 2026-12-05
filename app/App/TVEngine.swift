@@ -160,6 +160,18 @@ final class TVEngine: ObservableObject {
     private var saveEPGWork: DispatchWorkItem?
     private var speakTimer: Timer?
     private let speech = AVSpeechSynthesizer()
+    /// antenna aiming tone; while on, the signal is read 3 times a second
+    let aimTone = AimTone()
+    private var aimTimer: Timer?
+    @Published var aiming = false {
+        didSet {
+            aimTimer?.invalidate(); aimTimer = nil
+            if aiming {
+                aimTone.start()
+                aimTimer = Timer.scheduledTimer(withTimeInterval: 0.33, repeats: true) { [weak self] _ in self?.pollSignal() }
+            } else { aimTone.stop() }
+        }
+    }
     var speakSignal = false {
         didSet { speakTimer?.invalidate(); if speakSignal { startSpeaking() } }
     }
@@ -773,7 +785,7 @@ final class TVEngine: ObservableObject {
                 self.be.unlockedPolls = 0
             }
             dlog("signal locked=\(info.locked) cnr=\(String(format: "%.1f", info.cnr)) per=\(info.errorPercent)")
-            DispatchQueue.main.async { self.signal = info; self.checkAutoBoost(info) }
+            DispatchQueue.main.async { self.signal = info; self.aimTone.update(info); self.checkAutoBoost(info) }
         }
     }
 

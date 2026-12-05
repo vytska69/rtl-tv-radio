@@ -673,9 +673,14 @@ struct SettingsView: View {
     @AppStorage("biasTee") private var bias = false
     @AppStorage("deemph") private var deemph = 50
     @AppStorage("recordingsPath") private var recPath = ""
+    @AppStorage("shareEnabled") private var shareEnabled = false
 
     var body: some View {
         Form {
+            Toggle(tr("Allow listening on iPhone (home network)"), isOn: $shareEnabled)
+                .onChange(of: shareEnabled) { _, v in r.setSharing(v) }
+            Text(RadioServer.ffmpegPath == nil ? tr("Needs ffmpeg (brew install ffmpeg).") : tr("Open the RTL Radio app on the iPhone; it finds this Mac by itself."))
+                .font(.caption).foregroundStyle(.secondary)
             Picker(tr("Language"), selection: $language) {
                 Text(tr("System")).tag("system"); Text("English").tag("en"); Text("Lietuvių").tag("lt")
             }

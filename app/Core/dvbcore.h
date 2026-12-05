@@ -111,6 +111,8 @@ int dvb_boost(dvb_ctx *c, uint32_t freq, uint32_t bw, dvb_tuning *out, volatile 
 int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int timeout_ms);
 int dvb_tuner_reg(dvb_ctx *c, int reg, int val, int mask);       /* val < 0: read */
 int dvb_demod_field(dvb_ctx *c, int addr, int msb, int lsb, int val); /* val < 0: read */
+/* research: dump every received TS packet (also damaged ones) to a file; NULL stops */
+int dvb_raw_dump(dvb_ctx *c, const char *path);
 void dvb_restart_acquisition(dvb_ctx *c);
 
 /* waits until PAT+SDT (and PMTs) are complete or timeout; returns number of services */

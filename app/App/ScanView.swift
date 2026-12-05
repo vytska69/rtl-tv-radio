@@ -229,6 +229,7 @@ struct ManualScanView: View {
 
             Toggle(tr("Speak signal quality (for aiming the antenna)"), isOn: $speak)
                 .onChange(of: speak) { _, v in engine.speakSignal = v }
+            Toggle(tr("Aiming tone (higher pitch = better signal, double beep = picture works)"), isOn: $engine.aiming)
 
             DisclosureGroup(tr("Exact frequency")) {
                 HStack {
@@ -250,7 +251,7 @@ struct ManualScanView: View {
             tunerFocused = true
         }
         .onChange(of: band) { _, _ in engine.setTunerPlan(plan); engine.tunerGo(engine.tunerIndex) }
-        .onDisappear { engine.speakSignal = false; engine.tunerStop() }
+        .onDisappear { engine.speakSignal = false; engine.aiming = false; engine.tunerStop() }
     }
 }
 
