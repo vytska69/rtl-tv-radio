@@ -62,7 +62,16 @@ static void apply(const char *name, int fft8k)
 	dvb_set_gain(c, -1);
 	dvb_tune_offset(c, FREQ, 8000000, strncmp(name, "lo:", 3) ? 0 : atoi(name + 3), 3000);
 	dvb_tuner_reg(c, 0x0b, 0x0b, 0xef);
-	if (sscanf(name, "g:%d", &a1) == 1) dvb_set_gain(c, a1);
+	/* r:REG,MASK,VAL[+r:REG,MASK,VAL...]  any tuner register(s), hex, after tuning */
+	if (!strncmp(name, "r:", 2)) {
+		const char *q = name;
+		while (q && !strncmp(q, "r:", 2)) {
+			unsigned rg, mk, vl;
+			if (sscanf(q, "r:%x,%x,%x", &rg, &mk, &vl) == 3) dvb_tuner_reg(c, (int)rg, (int)vl, (int)mk);
+			q = strchr(q, '+'); if (q) q++;
+		}
+	}
+	else if (sscanf(name, "g:%d", &a1) == 1) dvb_set_gain(c, a1);
 	else if (sscanf(name, "lm:%d,%d,%d", &a1, &a2, &a3) == 3) { dvb_set_gain(c, 496); dvb_set_lna_mix(c, a1, a2); dvb_tuner_reg(c, 0x0c, a3, 0x0f); }
 	else if (sscanf(name, "lpf:%d", &a1) == 1) dvb_tuner_reg(c, 0x0b, a1 << 5, 0xe0);
 	else if (sscanf(name, "hpf:%d", &a1) == 1) dvb_tuner_reg(c, 0x0b, a1, 0x0f);
@@ -106,7 +115,7 @@ int main(int argc, char **argv)
 	printf("%.1f MHz, FFT %s, %d s x %d rounds per config. Function 1 criterion now: reg0=%d reg1=%d\n",
 		mhz, fft8k ? "8K" : "2K", secs, rounds, rd(0x322, 0, 0), rd(0x31a, 15, 3));
 	FILE *log = fopen("bench.jsonl", "a");
-	res_t tot[16] = {{0}};
+	res_t tot[64] = {{0}};
 	for (int r = 0; r < rounds; r++) {
 		for (int k = 0; k < ncfg; k++) {
 			apply(cfg[k], fft8k);
