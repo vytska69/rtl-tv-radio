@@ -157,6 +157,7 @@ struct dvb_ctx {
 	netts_t netts[MAX_NETTS];
 	int nnetts;
 	pthread_mutex_t net_lk;
+	FILE *raw;          /* research: every received TS packet, including damaged ones */
 	int user_gain;
 	int known_mode_gi;  /* FFT mode + guard interval seen on a locked multiplex (-1 unknown) */
 	int def0a;          /* tuner reg 0x0a after init (filter calibration) */
@@ -840,6 +841,7 @@ static void sect_push(dvb_ctx *c, uint16_t pid, sect_t *s, const uint8_t *d, int
 
 static void on_packet(dvb_ctx *c, const uint8_t *p)
 {
+	if (c->raw && !c->discard) fwrite(p, 1, 188, c->raw);
 	int pid = ((p[1] & 0x1f) << 8) | p[2];
 	c->pkt_total++;
 	if (p[1] & 0x80) {
@@ -1424,6 +1426,16 @@ int dvb_demod_field(dvb_ctx *c, int addr, int msb, int lsb, int val)
 	int r = (int)frd(c, f);
 	pthread_mutex_unlock(&c->usb_lk);
 	return r;
+}
+
+int dvb_raw_dump(dvb_ctx *c, const char *path)
+{
+	pthread_mutex_lock(&c->rx_lk);
+	if (c->raw) { fclose(c->raw); c->raw = NULL; }
+	if (path) c->raw = fopen(path, "wb");
+	int ok = !path || c->raw != NULL;
+	pthread_mutex_unlock(&c->rx_lk);
+	return ok ? 0 : -1;
 }
 
 void dvb_restart_acquisition(dvb_ctx *c)

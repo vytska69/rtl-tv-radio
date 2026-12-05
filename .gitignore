@@ -46,3 +46,6 @@ android/*/build/
 # iOS
 ios/build/
 ios/RTLTVRemote.xcodeproj/
+
+# research captures
+app/tests/captures/
