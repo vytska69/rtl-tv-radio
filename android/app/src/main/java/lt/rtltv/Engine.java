@@ -133,7 +133,10 @@ final class Engine {
         long now = System.currentTimeMillis();
         if (now - avTick < 2000) return;
         String text;
-        if (avLocked == 0 || avAll < 50) text = str(R.string.aim_voice_none);
+        if (avLocked == 0 || avAll < 50) {
+            String e = energyText();
+            text = e == null ? str(R.string.aim_voice_none) : str(R.string.aim_voice_energy, e);
+        }
         else {
             int pct = (int) Math.round(100 * avGood / avAll);
             double mer = avMer / avMerN;
@@ -185,10 +188,27 @@ final class Engine {
     private long weakSince;
 
     /** tune with the saved boost profile of this frequency, or normal settings */
+    private volatile int lastFreq, lastBw;
     private boolean tuneP(int freq, int bw, int timeout) {
         Native.setTuning(dvb, profiles.get(freq));
+        if (freq != lastFreq) { energyDb = -1; energyAt = 0; }
+        lastFreq = freq; lastBw = bw;
         return Native.tune(dvb, freq, bw, timeout);
     }
+
+    /* Without DVB-T signal the demodulator gives no quality figure; then every 8 s the channel energy above the
+     * receiver noise is measured in SDR mode (~1 s), so a weak multiplex still shows how far it is from lock. */
+    volatile double energyDb = -1;
+    private long energyAt;
+    private void measureEnergyIfNoSignal(long h, SignalInfo s) {
+        if (s.has || lastFreq == 0 || scanning || epgGrabbing || boosting) { if (s.has) energyDb = -1; return; }
+        long now = System.currentTimeMillis();
+        if (now - energyAt < (aimVoice ? 3000 : 8000)) return;
+        energyAt = now;
+        double e = Native.energy(h, lastFreq, lastBw);
+        energyDb = e;
+    }
+    String energyText() { return energyDb >= 0 ? String.format(Locale.getDefault(), "%.1f", energyDb) : null; }
 
     private void loadProfiles() {
         try {
@@ -627,6 +647,7 @@ final class Engine {
             if (h == 0) return;
             if (!Native.alive(h)) { ui.post(() -> { deviceState = DeviceState.LOST; changed(); }); return; }
             SignalInfo s = SignalInfo.parse(Native.signal(h));
+            measureEnergyIfNoSignal(h, s);
             if (!s.locked && playState != PlayState.IDLE && currentId != null) {
                 if (++unlockedPolls % 10 == 9) Native.restartAcquisition(h);
             } else unlockedPolls = 0;
@@ -636,7 +657,10 @@ final class Engine {
 
     String signalText() {
         SignalInfo s = signal;
-        if (!s.has) return str(R.string.no_signal);
+        if (!s.has) {
+            String e = energyText();
+            return e == null ? str(R.string.no_signal) : str(R.string.no_signal_energy, e);
+        }
         String v = s.locked && s.errorPercent() == 0 ? str(R.string.good) : s.locked && s.errorPercent() < 20 ? str(R.string.almost) : str(R.string.too_weak);
         return str(R.string.signal_summary, String.format(Locale.US, "%.0f", s.cnr), s.errorPercent(), v);
     }

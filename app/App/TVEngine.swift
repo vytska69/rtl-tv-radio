@@ -60,6 +60,7 @@ final class Backend: @unchecked Sendable {
     var gen: Int { genLock.lock(); defer { genLock.unlock() }; return _gen }
     func bump() -> Int { genLock.lock(); defer { genLock.unlock() }; _gen += 1; return _gen }
     var unlockedPolls = 0
+    var energy = -1.0, energyAt = Date.distantPast, energyFreq: UInt32 = 0
     /// stream tee shared by the local player and the iPhone streamer
     let tee: UnsafeMutablePointer<ts_tee> = {
         let t = UnsafeMutablePointer<ts_tee>.allocate(capacity: 1)
@@ -123,7 +124,8 @@ final class TVEngine: ObservableObject {
     @Published var epgGrabProgress = (0, 0)
 
     // Scan
-    @Published var scanning = false
+    @Published var scanning = false { didSet { scanningFlag = scanning } }
+    var scanningFlag = false
     @Published var scanProgress = 0.0
     @Published var scanLog: [String] = []
     @Published var manualServices: [Channel] = []
@@ -136,7 +138,8 @@ final class TVEngine: ObservableObject {
     /// iPhone sharing (HTTP/HLS server on the home network)
     var share: ShareServer?
     @Published var sharing = false
-    @Published var boosting = false
+    @Published var boosting = false { didSet { boostingFlag = boosting } }
+    var boostingFlag = false
     @Published var boostProgress = 0
     /// frequencies that have a saved boost profile
     @Published var boostedFreqs: Set<UInt32> = []
@@ -774,9 +777,19 @@ final class TVEngine: ObservableObject {
             }
             var s = dvb_signal()
             dvb_get_signal(c, &s)
-            let info = SignalInfo(locked: s.locked != 0, hasSignal: s.has_signal != 0, strength: Int(s.strength), cnr: s.cnr,
+            var info = SignalInfo(locked: s.locked != 0, hasSignal: s.has_signal != 0, strength: Int(s.strength), cnr: s.cnr,
                                   per: s.per, modulation: cString(s.modulation), codeRate: cString(s.code_rate),
                                   guard_: cString(s.guard), fft: cString(s.fft), freq: s.freq, bw: s.bw)
+            // No DVB-T signal: measure the channel energy above the receiver noise (SDR mode, ~1 s) every 8 s,
+            // so a weak multiplex still shows how far it is from lock.
+            if s.has_signal != 0 || s.freq != self.be.energyFreq { self.be.energy = -1; self.be.energyFreq = s.freq }
+            if s.has_signal == 0, s.freq > 0, Date().timeIntervalSince(self.be.energyAt) > 8,
+               !self.scanningFlag, !self.boostingFlag {
+                self.be.energyAt = Date()
+                var e = 0.0
+                if dvb_channel_energy(c, s.freq, s.bw, &e) == 0 { self.be.energy = e }
+            }
+            info.energy = self.be.energy
             if s.locked == 0 && self.be.player != nil {
                 // keep trying to reacquire after a dropout
                 self.be.unlockedPolls += 1
@@ -795,7 +808,7 @@ final class TVEngine: ObservableObject {
             let s = self.signal
             let text = s.hasSignal
                 ? trf("Signal quality %@ dB, errors %d percent. %@", String(format: "%.0f", s.cnr), s.errorPercent, s.verdict)
-                : tr("No signal")
+                : s.noSignalText
             self.say(text)
         }
     }

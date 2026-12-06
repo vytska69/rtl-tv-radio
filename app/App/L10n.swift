@@ -43,6 +43,7 @@ enum L10n {
         "Next": "Toliau",
         "Tuning…": "Derinama…",
         "No signal": "Nėra signalo",
+        "No signal, %@ dB above noise": "Nėra signalo, %@ dB virš triukšmo",
         "Signal too weak": "Signalas per silpnas",
         "The picture may break up. Try moving the antenna.": "Vaizdas gali trūkinėti. Pabandykite pajudinti anteną.",
         "Scrambled channel": "Koduotas kanalas",

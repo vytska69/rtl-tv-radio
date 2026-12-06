@@ -1193,6 +1193,105 @@ int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int 
 	return locked;
 }
 
+/* ---- channel energy (SDR mode): how far a multiplex is above the receiver noise, also when DVB-T cannot lock ---- */
+
+#include <complex.h>
+void rtlsdr_init_baseband(rtlsdr_dev_t *dev);
+#define EN_N 1024
+static void en_fft(double complex *x, int n)
+{
+	for (int i = 1, j = 0; i < n; i++) { int b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { double complex t = x[i]; x[i] = x[j]; x[j] = t; } }
+	for (int len = 2; len <= n; len <<= 1) {
+		double complex w = cexp(-2 * M_PI * I / len);
+		for (int i = 0; i < n; i += len) { double complex u = 1; for (int k = 0; k < len / 2; k++) { double complex a = x[i + k], b = x[i + k + len / 2] * u; x[i + k] = a + b; x[i + k + len / 2] = a - b; u *= w; } }
+	}
+}
+/* averaged power per FFT bin of one 2.4 MS/s capture centred on f; fills the central 80 % of the bins (DC removed) */
+static int en_capture(dvb_ctx *c, uint32_t f, double *bins, int *nb)
+{
+	static uint8_t buf[131072];
+	if (rtlsdr_set_center_freq(c->dev, f) < 0) return -1;
+	rtlsdr_reset_buffer(c->dev);
+	int got = 0;
+	rtlsdr_read_sync(c->dev, buf, sizeof buf, &got);            /* settling */
+	if (rtlsdr_read_sync(c->dev, buf, sizeof buf, &got) < 0 || got < EN_N * 2) return -1;
+	static double p[EN_N]; memset(p, 0, sizeof p);
+	double complex x[EN_N]; int frames = 0;
+	for (int o = 0; o + EN_N * 2 <= got; o += EN_N * 2, frames++) {
+		for (int i = 0; i < EN_N; i++) {
+			double w = 0.5 - 0.5 * cos(2 * M_PI * i / EN_N);
+			x[i] = ((buf[o + 2 * i] - 127.4) + I * (buf[o + 2 * i + 1] - 127.4)) * w;
+		}
+		en_fft(x, EN_N);
+		for (int i = 0; i < EN_N; i++) p[i] += creal(x[i] * conj(x[i]));
+	}
+	*nb = 0;
+	for (int i = EN_N / 10; i < EN_N - EN_N / 10; i++) {
+		if (abs(i - EN_N / 2) < 4) continue;
+		bins[(*nb)++] = p[(i + EN_N / 2) % EN_N] / frames;
+	}
+	return 0;
+}
+static int en_cmp(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
+
+int dvb_channel_energy(dvb_ctx *c, uint32_t freq, uint32_t bw, double *above_db)
+{
+	if (!c || !above_db) return -1;
+	/* stop the transport stream reader */
+	pthread_mutex_lock(&c->rx_lk);
+	c->discard = 1;
+	mux_reset(c);
+	pthread_mutex_unlock(&c->rx_lk);
+	rtlsdr_cancel_async(c->dev);
+	pthread_join(c->thr, NULL);
+	c->running = 0;
+
+	pthread_mutex_lock(&c->usb_lk);
+	rtlsdr_init_baseband(c->dev);                 /* demodulator to SDR (raw I/Q) mode */
+	rtlsdr_set_tuner_bandwidth(c->dev, 8000000);
+	rtlsdr_set_sample_rate(c->dev, 2400000);
+	rtlsdr_set_tuner_gain_mode(c->dev, 1);        /* fixed gain: all captures comparable */
+	rtlsdr_set_tuner_gain(c->dev, 402);
+	rtlsdr_set_agc_mode(c->dev, 0);
+	/* channel: three captures across the occupied band; reference: both sides of the channel */
+	static double chb[3 * EN_N], refb[6 * EN_N];
+	int nch = 0, nref = 0, nb, ok = 1;
+	double half = bw * 0.38;                       /* DVB-T occupies ~0.95 of the channel */
+	int32_t cs[3] = {(int32_t)(-half + 1.2e6), 0, (int32_t)(half - 1.2e6)};
+	for (int k = 0; k < 3 && ok; k++) {
+		if (en_capture(c, (uint32_t)((int64_t)freq + cs[k]), chb + nch, &nb) < 0) ok = 0; else nch += nb;
+	}
+	int32_t rs[4] = {-(int32_t)bw - 1200000, -(int32_t)bw / 2 - 1000000, (int32_t)bw / 2 + 1000000, (int32_t)bw + 1200000};
+	for (int k = 0; k < 4 && ok; k++) {
+		if (en_capture(c, (uint32_t)((int64_t)freq + rs[k]), refb + nref, &nb) < 0) ok = 0; else nref += nb;
+	}
+	double result = NAN;
+	if (ok && nch > 0 && nref > 0) {
+		/* channel: mean power; noise: 20th percentile of the surroundings (robust against neighbouring transmitters) */
+		double m = 0; for (int i = 0; i < nch; i++) m += chb[i]; m /= nch;
+		qsort(refb, (size_t)nref, sizeof(double), en_cmp);
+		/* the 20th percentile of bins averaged over ~64 FFT frames sits ~0.84 sigma (1/sqrt(64)) below the mean noise */
+		double floor_ = refb[nref / 5] / (1 - 0.84 / sqrt((double)(131072 / (2 * EN_N))));
+		result = 10 * log10(m / (floor_ + 1e-12));
+		if (result < 0) result = 0;
+	}
+
+	/* back to DVB-T on the same frequency */
+	demod_init(c);
+	rtlsdr_set_tuner_bandwidth(c->dev, c->cur_bw);
+	pthread_mutex_unlock(&c->usb_lk);
+	apply_gain(c, c->user_gain);
+	pthread_mutex_lock(&c->usb_lk);
+	if (c->tun.valid) tun_apply_locked(c);
+	rtlsdr_reset_buffer(c->dev);
+	pthread_mutex_unlock(&c->usb_lk);
+	c->running = 1;
+	if (pthread_create(&c->thr, NULL, rx_main, c) != 0) c->running = 0;
+	dvb_tune(c, c->cur_freq ? c->cur_freq : freq, c->cur_bw, 200);
+	*above_db = result;
+	return isnan(result) ? -1 : 0;
+}
+
 /* ---- signal boost ---- */
 
 typedef struct { const char *name; int kind; int reg, a, b; int vals[24]; int n; } bknob_t;
