@@ -119,8 +119,6 @@
     <string name="aim_voice_on">Balsinis nukreipimas įjungtas. Pirmas skaičius – kiek procentų paketų be klaidų: 100 reiškia švarų vaizdą. Stumdykite anteną po kelis centimetrus.</string>
     <string name="aim_voice_off">Balsinis nukreipimas išjungtas</string>
     <string name="aim_voice_value">%1$d, MER %2$s</string>
-    <string name="no_signal_energy">Nėra signalo, %1$s dB virš triukšmo</string>
-    <string name="aim_voice_energy">energija %1$s dB</string>
     <string name="aim_voice_none">nėra signalo</string>
     <string name="aim_tone_off">Nukreipimo garsas išjungtas</string>
 </resources>

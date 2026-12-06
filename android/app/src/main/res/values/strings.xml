@@ -119,8 +119,6 @@
     <string name="aim_voice_on">Voice aiming on. The first number is the percentage of error-free packets: 100 means a clean picture. Move the antenna a few centimetres at a time.</string>
     <string name="aim_voice_off">Voice aiming off</string>
     <string name="aim_voice_value">%1$d, MER %2$s</string>
-    <string name="no_signal_energy">No signal, %1$s dB above noise</string>
-    <string name="aim_voice_energy">energy %1$s dB</string>
     <string name="aim_voice_none">no signal</string>
     <string name="aim_tone_off">Aiming tone off</string>
 </resources>

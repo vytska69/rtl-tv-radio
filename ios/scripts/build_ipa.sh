@@ -12,5 +12,5 @@ build() {   # scheme, product name, ipa name
   mkdir -p ../dist && (cd build/ipa && rm -f "../../../dist/$3" && zip -qr "../../../dist/$3" Payload)
   ls -la "../dist/$3"
 }
-build RTLTVRemote "RTL TV" RTL-TV-1.1.1-iOS-unsigned.ipa
+build RTLTVRemote "RTL TV" RTL-TV-1.1-iOS-unsigned.ipa
 build RTLRadioRemote "RTL Radio" RTL-Radio-1.0-iOS-unsigned.ipa

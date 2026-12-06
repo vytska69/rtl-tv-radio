@@ -70,12 +70,6 @@ JNIEXPORT void JNICALL FN(close)(JNIEnv *env, jclass cls, jlong c) { (void)env; 
 JNIEXPORT jboolean JNICALL FN(alive)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; return c && dvb_is_alive(CTX(c)); }
 JNIEXPORT void JNICALL FN(setGain)(JNIEnv *env, jclass cls, jlong c, jint g) { (void)env; (void)cls; dvb_set_gain(CTX(c), g); }
 JNIEXPORT void JNICALL FN(setBias)(JNIEnv *env, jclass cls, jlong c, jboolean on) { (void)env; (void)cls; dvb_set_bias_tee(CTX(c), on ? 1 : 0); }
-JNIEXPORT jdouble JNICALL FN(energy)(JNIEnv *env, jclass cls, jlong c, jint f, jint bw)
-{
-	(void)env; (void)cls;
-	double e = 0;
-	return dvb_channel_energy(CTX(c), (uint32_t)f, (uint32_t)bw, &e) == 0 ? e : -1;
-}
 JNIEXPORT jboolean JNICALL FN(tune)(JNIEnv *env, jclass cls, jlong c, jint f, jint bw, jint t) { (void)env; (void)cls; return dvb_tune(CTX(c), (uint32_t)f, (uint32_t)bw, t) == 1; }
 /* ---- signal boost: profile = double[18] (14 knobs as in dvb_tuning, then cnr/per before, cnr/per after) ---- */
 /* profile array: DVB_TUNING_NKNOBS knobs, then cnr/per before, cnr/per after (old profiles: 14 knobs) */

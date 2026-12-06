@@ -234,7 +234,7 @@ struct PlayerPane: View {
                     ProgressView(tr("Tuning…")).controlSize(.large).tint(.white).foregroundStyle(.white)
                         .accessibilityHidden(true)
                 case .noSignal:
-                    message(icon: "exclamationmark.triangle", title: engine.signal.hasSignal ? tr("Signal too weak") : engine.signal.noSignalText,
+                    message(icon: "exclamationmark.triangle", title: engine.signal.hasSignal ? tr("Signal too weak") : tr("No signal"),
                             text: tr("The picture may break up. Try moving the antenna."), button: nil, action: nil)
                         .accessibilityHidden(true)  // announced instead, so the VoiceOver cursor does not jump
                 case .scrambled:

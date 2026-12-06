@@ -11,8 +11,6 @@ final class Native {
     static native void setGain(long ctx, int gainTenths);
     static native void setBias(long ctx, boolean on);
     static native boolean tune(long ctx, int freq, int bw, int timeoutMs);
-    /** energy of the channel above the receiver noise in dB (SDR mode, ~1 s pause of the stream); -1 on failure */
-    static native double energy(long ctx, int freq, int bw);
     static native void restartAcquisition(long ctx);
     /** boost profile = double[18]: 14 receiver knobs, then CNR/PER before and after; null = normal settings */
     static native void setTuning(long ctx, double[] profile);

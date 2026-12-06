@@ -83,7 +83,7 @@ struct ReceiverView: View {
                     }
                     if let mhz = sig?.mhz, mhz > 0 { LabeledContent(tr("Frequency"), value: String(format: "%.1f MHz", mhz)) }
                 } else {
-                    Text(sig?.verdict ?? tr("No signal"))
+                    Text(tr("No signal"))
                 }
             }
             Section(tr("Gain")) {

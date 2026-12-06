@@ -50,18 +50,13 @@ struct SignalInfo: Equatable {
     var fft = ""
     var freq: UInt32 = 0
     var bw: UInt32 = 0
-    /// energy above the receiver noise in dB, measured in SDR mode when there is no DVB-T signal (-1 = not measured)
-    var energy: Double = -1
 
     var errorPercent: Int { Int((per * 100).rounded()) }
     var verdict: String {
-        if !hasSignal { return noSignalText }
+        if !hasSignal { return tr("No signal") }
         if errorPercent == 0 && locked { return tr("Good") }
         if errorPercent < 20 && locked { return tr("Almost") }
         return tr("Too weak")
-    }
-    var noSignalText: String {
-        energy >= 0 ? trf("No signal, %@ dB above noise", String(format: "%.1f", energy)) : tr("No signal")
     }
     /// 0...4 bars, based on quality and errors
     var bars: Int {

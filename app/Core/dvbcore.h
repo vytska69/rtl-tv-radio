@@ -114,9 +114,6 @@ int dvb_demod_field(dvb_ctx *c, int addr, int msb, int lsb, int val); /* val < 0
 /* research: dump every received TS packet (also damaged ones) to a file; NULL stops */
 int dvb_raw_dump(dvb_ctx *c, const char *path);
 void dvb_restart_acquisition(dvb_ctx *c);
-/* Energy of a channel above the receiver noise in dB, measured in SDR mode (~1 s; the TS stream pauses, then the
- * receiver is back in DVB-T mode on its frequency). Works also when the multiplex is too weak for DVB-T lock. */
-int dvb_channel_energy(dvb_ctx *c, uint32_t freq, uint32_t bw, double *above_db);
 
 /* waits until PAT+SDT (and PMTs) are complete or timeout; returns number of services */
 int dvb_wait_services(dvb_ctx *c, int timeout_ms);
