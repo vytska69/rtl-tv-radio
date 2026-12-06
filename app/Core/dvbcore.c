@@ -53,8 +53,11 @@ static const field_t PSET_IFFREQ = {0x119, 21, 0};
 static const field_t RSAMP_RATIO = {0x19f, 27, 2};
 static const field_t CFREQ_OFF_RATIO = {0x19d, 23, 4};
 
+/* RSD_BER_FAIL_VAL (0x18f) is 0x6800 instead of the Linux/Realtek 0x2800: at 0x2800 a multiplex at the edge
+ * (pre-RS BER above ~1 %) made the demodulator reset itself every 2-4 s although Reed-Solomon still corrected
+ * the stream; measured at 570 MHz (64QAM 2/3): dropouts 2-4 per 15 s -> 0, good packets +5 %. */
 static const regval_t init_regs[] = {
-	{{0x008, 7, 7}, 0x1}, {{0x008, 6, 6}, 0x1}, {{0x18f, 15, 0}, 0x2800},
+	{{0x008, 7, 7}, 0x1}, {{0x008, 6, 6}, 0x1}, {{0x18f, 15, 0}, 0x6800},
 	{{0x195, 7, 0}, 0x10}, {{0x196, 7, 0}, 0x20}, {{0x197, 7, 0}, 0x20}, {{0x198, 7, 0}, 0x40},
 	{{0x199, 7, 0}, 0x22}, {{0x19a, 7, 0}, 0x32}, {{0x19b, 7, 0}, 0x37}, {{0x19c, 7, 0}, 0x39},
 	{{0x1a6, 7, 7}, 0x0}, {{0x161, 4, 4}, 0x0}, {{0x009, 6, 0}, 0x2a}, {{0x00a, 2, 0}, 0x6},

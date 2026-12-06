@@ -149,7 +149,10 @@ final class ShareServer {
             DispatchQueue.main.async {
                 guard let e = self.engine else { return }
                 let list: [[String: Any]] = e.channels.enumerated().map { i, ch in
-                    ["id": ch.id, "number": i + 1, "name": ch.name, "radio": ch.isRadio, "scrambled": ch.scrambled, "weak": ch.isWeakMux]
+                    var o: [String: Any] = ["id": ch.id, "number": i + 1, "name": ch.name, "radio": ch.isRadio, "scrambled": ch.scrambled,
+                                            "weak": ch.isWeakMux, "favorite": ch.favorite]
+                    if let n = e.nowNext(ch).now { o["now"] = n.title }
+                    return o
                 }
                 let ready = e.deviceState == .ready
                 self.q.async { reply("200 OK", "application/json", self.json(["ready": ready, "server": Host.current().localizedName ?? "Mac", "channels": list])) }
@@ -166,7 +169,10 @@ final class ShareServer {
                     o["name"] = ch.name
                     o["number"] = e.number(of: ch)
                     let nn = e.nowNext(ch)
-                    if let n = nn.now { o["now"] = n.title; o["nowText"] = n.text }
+                    if let n = nn.now {
+                        o["now"] = n.title; o["nowText"] = n.text
+                        o["nowStart"] = Int(n.start.timeIntervalSince1970); o["nowEnd"] = Int(n.end.timeIntervalSince1970)
+                    }
                     if let x = nn.next { o["next"] = x.title; o["nextStart"] = Int(x.start.timeIntervalSince1970) }
                 }
                 self.q.async { reply("200 OK", "application/json", self.json(o)) }
