@@ -164,6 +164,7 @@ JNIEXPORT jstring JNICALL FN(signal)(JNIEnv *env, jclass cls, jlong c)
 	js_num(&j, "strength", s.strength, 0);
 	js_num(&j, "cnr", s.cnr, 0);
 	js_num(&j, "per", s.per, 0);
+	js_num(&j, "packets", (double)s.packets, 0);
 	js_raw(&j, ",\"mod\":"); js_str(&j, s.modulation);
 	js_raw(&j, ",\"cr\":"); js_str(&j, s.code_rate);
 	js_raw(&j, ",\"gi\":"); js_str(&j, s.guard);

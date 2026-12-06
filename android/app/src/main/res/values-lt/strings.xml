@@ -114,5 +114,11 @@
     <string name="aim_tone">Antenos nukreipimo garsas (aukštesnis tonas – geresnis signalas)</string>
     <string name="aim_tone_short">Nukreipimo garsas</string>
     <string name="aim_tone_on">Nukreipimo garsas įjungtas. Kuo aukštesnis tonas, tuo geresnis signalas; dvigubas pyptelėjimas reiškia, kad vaizdas veikia.</string>
+    <string name="aim_voice">Balsinis nukreipimas: kas 2 sekundes pasako, kiek procentų paketų be klaidų, ir MER</string>
+    <string name="aim_voice_short">Balsinis nukreipimas</string>
+    <string name="aim_voice_on">Balsinis nukreipimas įjungtas. Pirmas skaičius – kiek procentų paketų be klaidų: 100 reiškia švarų vaizdą. Stumdykite anteną po kelis centimetrus.</string>
+    <string name="aim_voice_off">Balsinis nukreipimas išjungtas</string>
+    <string name="aim_voice_value">%1$d, MER %2$s</string>
+    <string name="aim_voice_none">nėra signalo</string>
     <string name="aim_tone_off">Nukreipimo garsas išjungtas</string>
 </resources>

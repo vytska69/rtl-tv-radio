@@ -99,6 +99,21 @@ enum L10n {
         "No channels on the Mac yet. Scan for channels there first.": "Mac kompiuteryje dar nėra kanalų. Pirmiausia ten atlikite kanalų paiešką.",
         "Disconnect": "Atsijungti",
         "Signal": "Signalas",
+        "favorite": "mėgstamas",
+        "All": "Visi",
+        "TV": "TV",
+        "Favorites": "Mėgstami",
+        "Search channels": "Ieškoti kanalų",
+        "Add to favorites": "Įtraukti į mėgstamus",
+        "Remove from favorites": "Pašalinti iš mėgstamų",
+        "%d min left": "liko %d min",
+        "Unmute on the Mac": "Įjungti garsą Mac kompiuteryje",
+        "Channel info": "Kanalo informacija",
+        "No channels yet": "Kanalų dar nėra",
+        "Recording": "Įrašoma",
+        "Off": "Išjungta",
+        "Video": "Vaizdas",
+        "More": "Daugiau",
         "On the Mac open RTL TV, Settings, Receiver, and turn on “Allow watching on iPhone”.": "Mac kompiuteryje atidarykite RTL TV, Nustatymai, Imtuvas, ir įjunkite „Leisti žiūrėti per iPhone“.",
     ]
 }
@@ -110,12 +125,21 @@ struct RemoteChannel: Identifiable, Hashable, Decodable {
     let radio: Bool
     let scrambled: Bool
     let weak: Bool
+    var favorite: Bool? = nil
+    var now: String? = nil
+    var isFavorite: Bool { favorite ?? false }
     var label: String {
         var s = "\(number). \(name)"
         if radio { s += ", " + tr("Radio") }
+        if isFavorite { s += ", " + tr("favorite") }
         if scrambled { s += ", " + tr("scrambled") }
         if weak { s += ", " + tr("weak signal") }
         return s
+    }
+    /// label plus the programme on air (channel list rows)
+    var rowLabel: String {
+        guard let now, !now.isEmpty else { return label }
+        return label + ", " + tr("Now") + ": " + now
     }
 }
 
@@ -132,6 +156,8 @@ struct RemoteStatus: Decodable {
     var nowText: String?
     var next: String?
     var nextStart: Double?
+    var nowStart: Double?
+    var nowEnd: Double?
 }
 
 struct FoundServer: Identifiable, Hashable {

@@ -114,5 +114,11 @@
     <string name="aim_tone">Antenna aiming tone (pitch rises with quality)</string>
     <string name="aim_tone_short">Aiming tone</string>
     <string name="aim_tone_on">Aiming tone on. Higher pitch means better signal; a double beep means the picture works.</string>
+    <string name="aim_voice">Voice aiming: says the percentage of error-free packets and the MER every 2 seconds</string>
+    <string name="aim_voice_short">Voice aiming</string>
+    <string name="aim_voice_on">Voice aiming on. The first number is the percentage of error-free packets: 100 means a clean picture. Move the antenna a few centimetres at a time.</string>
+    <string name="aim_voice_off">Voice aiming off</string>
+    <string name="aim_voice_value">%1$d, MER %2$s</string>
+    <string name="aim_voice_none">no signal</string>
     <string name="aim_tone_off">Aiming tone off</string>
 </resources>

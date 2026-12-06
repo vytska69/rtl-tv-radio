@@ -77,6 +77,7 @@ final class SignalInfo {
     boolean locked, has;
     int strength;
     double cnr, per = 1;
+    long packets;
     String mod = "", cr = "", gi = "", fft = "";
 
     int errorPercent() { return (int) Math.round(per * 100); }
@@ -88,6 +89,7 @@ final class SignalInfo {
             s.locked = o.optDouble("locked") > 0; s.has = o.optDouble("has") > 0; s.strength = (int) o.optDouble("strength");
             s.cnr = o.optDouble("cnr"); s.per = o.optDouble("per"); s.mod = o.optString("mod"); s.cr = o.optString("cr");
             s.gi = o.optString("gi"); s.fft = o.optString("fft");
+            s.packets = (long) o.optDouble("packets", 0);
         } catch (JSONException ignored) { }
         return s;
     }

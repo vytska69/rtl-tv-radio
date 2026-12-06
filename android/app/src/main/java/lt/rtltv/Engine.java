@@ -102,12 +102,46 @@ final class Engine {
     final AimTone aimTone = new AimTone();
     /** faster signal polling while the aiming tone is on */
     private void fastPoll() {
-        if (!aimTone.running()) return;
+        if (!aimTone.running() && !aimVoice) return;
         ui.postDelayed(this::fastPoll, 300);
         if (dvb == 0 || deviceState != DeviceState.READY || boosting) return;
-        worker.execute(() -> { long hh = dvb; if (hh == 0) return; SignalInfo s = SignalInfo.parse(Native.signal(hh)); ui.post(() -> signal = s); });
+        worker.execute(() -> { long hh = dvb; if (hh == 0) return; SignalInfo s = SignalInfo.parse(Native.signal(hh)); ui.post(() -> { signal = s; aimVoiceSample(s); }); });
     }
     void setAimTone(boolean on) { if (on) { aimTone.start(); fastPoll(); } else aimTone.stop(); }
+
+    /* Voice aiming: every 2 s says the share of error-free TS packets (0-100) and the MER. Unlike the CNR tone it
+     * hears multipath notches: at the edge of reception the share jumps from ~0 to ~100 within a few centimetres
+     * of antenna movement while the average signal level hardly changes. */
+    boolean aimVoice;
+    private long avLastPk = -1, avTick;
+    private double avGood, avAll, avMer;
+    private int avMerN, avLocked, avPolls;
+    void setAimVoice(boolean on) {
+        aimVoice = on;
+        avLastPk = -1; avGood = avAll = avMer = 0; avMerN = avLocked = avPolls = 0; avTick = System.currentTimeMillis();
+        if (on) fastPoll();
+    }
+    private void aimVoiceSample(SignalInfo s) {
+        if (!aimVoice) return;
+        if (avLastPk >= 0 && s.packets >= avLastPk) {
+            double d = s.packets - avLastPk;
+            avAll += d; avGood += d * Math.max(0, 1 - s.per);
+        }
+        avLastPk = s.packets;
+        avPolls++;
+        if (s.locked) { avLocked++; avMer += s.cnr; avMerN++; }
+        long now = System.currentTimeMillis();
+        if (now - avTick < 2000) return;
+        String text;
+        if (avLocked == 0 || avAll < 50) text = str(R.string.aim_voice_none);
+        else {
+            int pct = (int) Math.round(100 * avGood / avAll);
+            double mer = avMer / avMerN;
+            text = str(R.string.aim_voice_value, pct, String.format(Locale.getDefault(), "%.1f", mer));
+        }
+        say(text, true);
+        avTick = now; avGood = avAll = avMer = 0; avMerN = avLocked = avPolls = 0;
+    }
     String manualMessage = "";
     final List<Channel> manualServices = new ArrayList<>();
 

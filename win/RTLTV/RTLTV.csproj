@@ -9,7 +9,7 @@
     <AssemblyName>RTLTV</AssemblyName>
     <RootNamespace>RTLTV</RootNamespace>
     <Product>RTL TV</Product>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>

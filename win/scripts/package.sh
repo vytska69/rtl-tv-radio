@@ -10,15 +10,15 @@ dotnet publish RTLTV/RTLTV.csproj -c Release -o publish/RTL-TV | grep -E "error|
 cp README-Windows.txt publish/RTL-TV/
 rm -f publish/RTL-TV/createdump.exe
 mkdir -p ../dist
-rm -f ../dist/RTL-TV-1.0-windows-x64.zip
-(cd publish && 7zz a -tzip -mx=9 ../../dist/RTL-TV-1.0-windows-x64.zip RTL-TV >/dev/null)
-ls -la ../dist/RTL-TV-1.0-windows-x64.zip
+rm -f ../dist/RTL-TV-1.1-windows-x64.zip
+(cd publish && 7zz a -tzip -mx=9 ../../dist/RTL-TV-1.1-windows-x64.zip RTL-TV >/dev/null)
+ls -la ../dist/RTL-TV-1.1-windows-x64.zip
 
 # Portable single-file exe
 rm -rf publish/portable
 dotnet publish RTLTV/RTLTV.csproj -c Release -o publish/portable -p:PublishSingleFile=true \
   -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none | grep -E "error" || true
-cp publish/portable/RTLTV.exe ../dist/RTL-TV-1.0-portable.exe
+cp publish/portable/RTLTV.exe ../dist/RTL-TV-1.1-portable.exe
 # Installer
 makensis -V2 installer.nsi
 ls -la ../dist/*.exe

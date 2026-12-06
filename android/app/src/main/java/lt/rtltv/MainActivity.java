@@ -98,6 +98,11 @@ public class MainActivity extends Activity implements Engine.Listener {
             e.setAimTone(on);
             e.say(getString(on ? R.string.aim_tone_on : R.string.aim_tone_off), false);
         }));
+        row.addView(btn(getString(R.string.aim_voice_short), R.string.aim_voice, v -> {
+            boolean on = !e.aimVoice;
+            e.say(getString(on ? R.string.aim_voice_on : R.string.aim_voice_off), true);
+            e.setAimVoice(on);
+        }));
         row.addView(btn(getString(R.string.settings), R.string.settings, v -> startActivity(new Intent(this, SettingsActivity.class))));
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.addView(row);
