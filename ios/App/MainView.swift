@@ -208,7 +208,8 @@ struct RemoteSignalBadge: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tr("Signal"))
-        .accessibilityValue(active ? trf("Signal %@ dB, errors %d %%", String(format: "%.0f", cnr), s.errors ?? 0) : tr("Off"))
+        .accessibilityValue(active ? trf("Signal %@ dB, errors %d %%", String(format: "%.0f", cnr), s.errors ?? 0)
+                            : c.currentID == nil ? tr("Off") : (c.state.signal?.verdict ?? tr("No signal")))
         .accessibilityHint(tr("Channel info"))
     }
 }
@@ -354,7 +355,7 @@ struct ChannelInfoView: View {
                     }
                     if let mhz = sig?.mhz, mhz > 0 { LabeledContent(tr("Frequency"), value: String(format: "%.1f MHz", mhz)) }
                 } else {
-                    Text(tr("No signal"))
+                    Text(sig?.verdict ?? tr("No signal"))
                 }
             }
         }

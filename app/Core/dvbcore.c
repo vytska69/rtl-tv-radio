@@ -161,6 +161,10 @@ struct dvb_ctx {
 	int nnetts;
 	pthread_mutex_t net_lk;
 	FILE *raw;          /* research: every received TS packet, including damaged ones */
+	/* channel energy: raw I/Q bytes taken from the running stream while the demodulator is in SDR mode */
+	int iq_on;
+	uint8_t *iq_buf;
+	size_t iq_need, iq_got, iq_skip;
 	int user_gain;
 	int known_mode_gi;  /* FFT mode + guard interval seen on a locked multiplex (-1 unknown) */
 	int def0a;          /* tuner reg 0x0a after init (filter calibration) */
@@ -207,11 +211,13 @@ static void fwr(dvb_ctx *c, field_t f, uint32_t v)
 	}
 }
 
-static void demod_init(dvb_ctx *c)
+static void demod_init_usb(dvb_ctx *c, int usb)
 {
-	rtlsdr_write_reg(c->dev, USBB, USB_SYSCTL, 0x09, 1);
-	rtlsdr_write_reg(c->dev, USBB, USB_EPA_MAXPKT, 0x0002, 2);
-	rtlsdr_write_reg(c->dev, USBB, USB_EPA_FIFO_CFG, 0x1400, 2);
+	if (usb) {
+		rtlsdr_write_reg(c->dev, USBB, USB_SYSCTL, 0x09, 1);
+		rtlsdr_write_reg(c->dev, USBB, USB_EPA_MAXPKT, 0x0002, 2);
+		rtlsdr_write_reg(c->dev, USBB, USB_EPA_FIFO_CFG, 0x1400, 2);
+	}
 
 	/* hardware reset of the demodulator: librtlsdr put it into SDR mode */
 	rtlsdr_write_reg(c->dev, SYSB, DEMOD_CTL, 0xc8, 1);
@@ -236,6 +242,8 @@ static void demod_init(dvb_ctx *c)
 	for (size_t i = 0; i < sizeof(init_regs) / sizeof(init_regs[0]); i++)
 		fwr(c, init_regs[i].f, init_regs[i].v);
 }
+
+static void demod_init(dvb_ctx *c) { demod_init_usb(c, 1); }
 
 static void demod_set_frontend(dvb_ctx *c, uint32_t bw, int32_t if_off)
 {
@@ -951,7 +959,15 @@ static void rx_cb(unsigned char *buf, uint32_t len, void *ctx)
 	pthread_mutex_lock(&c->out_lk);
 	pthread_mutex_lock(&c->rx_lk);
 	c->obuf_n = 0;
-	if (!c->discard) ts_input(c, buf, len);
+	if (c->iq_on) {
+		uint32_t o = 0;
+		if (c->iq_skip) { o = c->iq_skip < len ? (uint32_t)c->iq_skip : len; c->iq_skip -= o; }
+		size_t n = len - o;
+		if (n > c->iq_need - c->iq_got) n = c->iq_need - c->iq_got;
+		memcpy(c->iq_buf + c->iq_got, buf + o, n);
+		c->iq_got += n;
+		if (c->iq_got >= c->iq_need) c->iq_on = 0;
+	} else if (!c->discard) ts_input(c, buf, len);
 	dvb_ts_cb cb = c->cb;
 	void *user = c->cb_user;
 	pthread_mutex_unlock(&c->rx_lk);
@@ -1191,6 +1207,124 @@ int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int 
 	c->discard = 0;
 	pthread_mutex_unlock(&c->rx_lk);
 	return locked;
+}
+
+/* ---- channel energy (SDR mode): how far a multiplex is above the receiver noise, also when DVB-T cannot lock ---- */
+
+#include <complex.h>
+int rtlsdr_set_fir(rtlsdr_dev_t *dev);
+#define EN_N 1024
+static void en_fft(double complex *x, int n)
+{
+	for (int i = 1, j = 0; i < n; i++) { int b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { double complex t = x[i]; x[i] = x[j]; x[j] = t; } }
+	for (int len = 2; len <= n; len <<= 1) {
+		double complex w = cexp(-2 * M_PI * I / len);
+		for (int i = 0; i < n; i += len) { double complex u = 1; for (int k = 0; k < len / 2; k++) { double complex a = x[i + k], b = x[i + k + len / 2] * u; x[i + k] = a + b; x[i + k + len / 2] = a - b; u *= w; } }
+	}
+}
+/* averaged power per FFT bin of one 2.4 MS/s capture centred on f; fills the central 80 % of the bins (DC removed).
+   The bytes come from the running USB stream (rx_cb), so the transfers are never stopped or restarted. */
+#define EN_BYTES 131072
+static int en_capture(dvb_ctx *c, uint32_t f, double *bins, int *nb)
+{
+	static uint8_t buf[EN_BYTES];
+	if (rtlsdr_set_center_freq(c->dev, f) < 0) return -1;
+	pthread_mutex_lock(&c->rx_lk);
+	c->iq_buf = buf; c->iq_need = EN_BYTES; c->iq_got = 0; c->iq_skip = 98304;   /* ~20 ms settling after the retune */
+	c->iq_on = 1;
+	pthread_mutex_unlock(&c->rx_lk);
+	int done = 0;
+	for (int t = 0; t < 100 && !done; t++) {                 /* up to 1 s */
+		usleep(10000);
+		pthread_mutex_lock(&c->rx_lk);
+		done = !c->iq_on;
+		pthread_mutex_unlock(&c->rx_lk);
+	}
+	pthread_mutex_lock(&c->rx_lk);
+	c->iq_on = 0;
+	size_t got = c->iq_got;
+	pthread_mutex_unlock(&c->rx_lk);
+	if (got < EN_BYTES) return -1;
+	static double p[EN_N]; memset(p, 0, sizeof p);
+	double complex x[EN_N]; int frames = 0;
+	for (size_t o = 0; o + EN_N * 2 <= got; o += EN_N * 2, frames++) {
+		for (int i = 0; i < EN_N; i++) {
+			double w = 0.5 - 0.5 * cos(2 * M_PI * i / EN_N);
+			x[i] = ((buf[o + 2 * i] - 127.4) + I * (buf[o + 2 * i + 1] - 127.4)) * w;
+		}
+		en_fft(x, EN_N);
+		for (int i = 0; i < EN_N; i++) p[i] += creal(x[i] * conj(x[i]));
+	}
+	*nb = 0;
+	for (int i = EN_N / 10; i < EN_N - EN_N / 10; i++) {
+		if (abs(i - EN_N / 2) < 4) continue;
+		bins[(*nb)++] = p[(i + EN_N / 2) % EN_N] / frames;
+	}
+	return 0;
+}
+static int en_cmp(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
+
+int dvb_channel_energy(dvb_ctx *c, uint32_t freq, uint32_t bw, double *above_db)
+{
+	if (!c || !above_db || !c->running) return -1;
+	pthread_mutex_lock(&c->rx_lk);
+	c->discard = 1;
+	mux_reset(c);
+	pthread_mutex_unlock(&c->rx_lk);
+
+	pthread_mutex_lock(&c->usb_lk);
+	/* demodulator to SDR (raw I/Q) mode - the demodulator part of rtlsdr_init_baseband() only: the USB endpoint is
+	   left alone because the stream keeps running */
+	dwr(c, 0x101, 0x14); dwr(c, 0x101, 0x10);
+	dwr(c, 0x115, 0x00);
+	for (int i = 0; i < 6; i++) dwr(c, 0x116 + i, 0x00);
+	rtlsdr_set_fir(c->dev);
+	dwr(c, 0x019, 0x05);
+	dwr(c, 0x193, 0xf0); dwr(c, 0x194, 0x0f);
+	dwr(c, 0x111, 0x00);
+	dwr(c, 0x104, 0x00);
+	dwr(c, 0x061, 0x60);
+	dwr(c, 0x006, 0x80);
+	dwr(c, 0x1b1, 0x1b);
+	dwr(c, 0x00d, 0x83);
+	rtlsdr_set_tuner_bandwidth(c->dev, 8000000);
+	rtlsdr_set_sample_rate(c->dev, 2400000);
+	rtlsdr_set_tuner_gain_mode(c->dev, 1);        /* fixed gain: all captures comparable */
+	rtlsdr_set_tuner_gain(c->dev, 402);
+	/* channel: three captures across the occupied band; reference: both sides of the channel */
+	static double chb[3 * EN_N], refb[6 * EN_N];
+	int nch = 0, nref = 0, nb, ok = 1;
+	double half = bw * 0.38;                       /* DVB-T occupies ~0.95 of the channel */
+	int32_t cs[3] = {(int32_t)(-half + 1.2e6), 0, (int32_t)(half - 1.2e6)};
+	for (int k = 0; k < 3 && ok; k++) {
+		if (en_capture(c, (uint32_t)((int64_t)freq + cs[k]), chb + nch, &nb) < 0) ok = 0; else nch += nb;
+	}
+	int32_t rs[4] = {-(int32_t)bw - 1200000, -(int32_t)bw / 2 - 1000000, (int32_t)bw / 2 + 1000000, (int32_t)bw + 1200000};
+	for (int k = 0; k < 4 && ok; k++) {
+		if (en_capture(c, (uint32_t)((int64_t)freq + rs[k]), refb + nref, &nb) < 0) ok = 0; else nref += nb;
+	}
+	double result = NAN;
+	if (ok && nch > 0 && nref > 0) {
+		/* channel: mean power; noise: 20th percentile of the surroundings (robust against neighbouring transmitters);
+		   the 20th percentile of bins averaged over ~64 FFT frames sits ~0.84 sigma (1/sqrt(64)) below the mean noise */
+		double m = 0; for (int i = 0; i < nch; i++) m += chb[i]; m /= nch;
+		qsort(refb, (size_t)nref, sizeof(double), en_cmp);
+		double floor_ = refb[nref / 5] / (1 - 0.84 / sqrt((double)(EN_BYTES / (2 * EN_N))));
+		result = 10 * log10(m / (floor_ + 1e-12));
+		if (result < 0) result = 0;
+	}
+
+	/* back to DVB-T on the same frequency (demodulator only, the USB stream was never touched) */
+	demod_init_usb(c, 0);
+	rtlsdr_set_tuner_bandwidth(c->dev, c->cur_bw);
+	pthread_mutex_unlock(&c->usb_lk);
+	apply_gain(c, c->user_gain);
+	pthread_mutex_lock(&c->usb_lk);
+	if (c->tun.valid) tun_apply_locked(c);
+	pthread_mutex_unlock(&c->usb_lk);
+	dvb_tune(c, c->cur_freq ? c->cur_freq : freq, c->cur_bw, 200);
+	*above_db = result;
+	return isnan(result) ? -1 : 0;
 }
 
 /* ---- signal boost ---- */
