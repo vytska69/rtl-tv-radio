@@ -1,0 +1,186 @@
+0x240 ff->00 base PER 99.96 MER 21.40 lock 83 | PER 99.94 MER 21.51 lock 83
+0x240 ff->fe base PER 99.96 MER 21.40 lock 83 | PER 99.97 MER 21.60 lock 83
+0x240 ff->01 base PER 99.96 MER 21.40 lock 83 | PER 99.98 MER 21.49 lock 83
+0x240 ff->fd base PER 99.96 MER 21.40 lock 83 | PER 99.95 MER 21.48 lock 81
+0x240 ff->07 base PER 99.96 MER 21.40 lock 83 | PER 99.94 MER 21.22 lock 83
+0x240 ff->f7 base PER 99.96 MER 21.40 lock 83 | PER 99.86 MER 21.45 lock 81
+0x241 18->19 base PER 99.94 MER 21.36 lock 83 | PER 99.92 MER 21.20 lock 83
+0x241 18->17 base PER 99.94 MER 21.36 lock 83 | PER 99.93 MER 21.37 lock 83
+0x241 18->1a base PER 99.94 MER 21.36 lock 83 | PER 99.90 MER 21.25 lock 83
+0x241 18->16 base PER 99.94 MER 21.36 lock 83 | PER 99.91 MER 21.37 lock 81
+0x241 18->20 base PER 99.94 MER 21.36 lock 83 | PER 99.91 MER 21.60 lock 83
+0x241 18->10 base PER 99.94 MER 21.36 lock 83 | PER 99.87 MER 21.42 lock 81
+0x242 0a->0b base PER 99.93 MER 21.42 lock 83 | PER 99.95 MER 21.55 lock 81
+0x242 0a->09 base PER 99.93 MER 21.42 lock 83 | PER 99.94 MER 21.58 lock 78
+0x242 0a->0c base PER 99.93 MER 21.42 lock 83 | PER 99.95 MER 21.50 lock 83
+0x242 0a->08 base PER 99.93 MER 21.42 lock 83 | PER 99.96 MER 21.57 lock 81
+0x242 0a->12 base PER 99.93 MER 21.42 lock 83 | PER 99.95 MER 21.68 lock 83
+0x242 0a->02 base PER 99.93 MER 21.42 lock 83 | PER 99.97 MER 21.51 lock 83
+0x243 7f->80 base PER 99.94 MER 21.62 lock 83 | PER 99.97 MER 21.63 lock 81
+0x243 7f->7e base PER 99.94 MER 21.62 lock 83 | PER 99.95 MER 21.28 lock 83
+0x243 7f->81 base PER 99.94 MER 21.62 lock 83 | PER 99.93 MER 21.22 lock 81
+0x243 7f->7d base PER 99.94 MER 21.62 lock 83 | PER 99.96 MER 20.98 lock 83
+0x243 7f->87 base PER 99.94 MER 21.62 lock 83 | PER 99.96 MER 21.59 lock 83
+0x243 7f->77 base PER 99.94 MER 21.62 lock 83 | PER 99.94 MER 21.42 lock 81
+0x244 de->df base PER 99.94 MER 21.50 lock 81 | PER 99.95 MER 21.66 lock 83
+0x244 de->dd base PER 99.94 MER 21.50 lock 81 | PER 99.95 MER 21.45 lock 83
+0x244 de->e0 base PER 99.94 MER 21.50 lock 81 | PER 99.97 MER 21.58 lock 83
+0x244 de->dc base PER 99.94 MER 21.50 lock 81 | PER 99.95 MER 21.43 lock 83
+0x244 de->e6 base PER 99.94 MER 21.50 lock 81 | PER 99.96 MER 21.38 lock 81
+0x244 de->d6 base PER 99.94 MER 21.50 lock 81 | PER 99.97 MER 21.43 lock 81
+0x245 04->05 base PER 99.96 MER 21.48 lock 83 | PER 99.95 MER 21.56 lock 81
+0x245 04->03 base PER 99.96 MER 21.48 lock 83 | PER 99.98 MER 21.63 lock 81
+0x245 04->06 base PER 99.96 MER 21.48 lock 83 | PER 99.97 MER 21.39 lock 81
+0x245 04->02 base PER 99.96 MER 21.48 lock 83 | PER 99.94 MER 21.53 lock 81
+0x245 04->0c base PER 99.96 MER 21.48 lock 83 | PER 99.93 MER 21.18 lock 83
+0x245 04->fc base PER 99.96 MER 21.48 lock 83 | PER 99.95 MER 21.14 lock 81
+0x246 a0->a1 base PER 99.96 MER 21.59 lock 83 | PER 99.97 MER 21.41 lock 83
+0x246 a0->9f base PER 99.96 MER 21.59 lock 83 | PER 99.97 MER 21.57 lock 81
+0x246 a0->a2 base PER 99.96 MER 21.59 lock 83 | PER 99.93 MER 21.39 lock 81
+0x246 a0->9e base PER 99.96 MER 21.59 lock 83 | PER 99.95 MER 21.27 lock 83
+0x246 a0->a8 base PER 99.96 MER 21.59 lock 83 | PER 99.91 MER 21.32 lock 81
+0x246 a0->98 base PER 99.96 MER 21.59 lock 83 | PER 99.93 MER 21.30 lock 81
+0x247 00->01 base PER 99.93 MER 21.37 lock 78 | PER 99.90 MER 21.25 lock 83
+0x247 00->ff base PER 99.93 MER 21.37 lock 78 | PER 99.90 MER 21.31 lock 81
+0x247 00->02 base PER 99.93 MER 21.37 lock 78 | PER 99.88 MER 21.28 lock 78
+0x247 00->fe base PER 99.93 MER 21.37 lock 78 | PER 99.91 MER 21.18 lock 81
+0x247 00->08 base PER 99.93 MER 21.37 lock 78 | PER 99.87 MER 20.93 lock 81
+0x247 00->f8 base PER 99.93 MER 21.37 lock 78 | PER 99.93 MER 20.84 lock 81
+0x248 b0->b1 base PER 99.95 MER 21.61 lock 83 | PER 99.89 MER 21.01 lock 83
+0x248 b0->af base PER 99.95 MER 21.61 lock 83 | PER 99.92 MER 20.77 lock 83
+0x248 b0->b2 base PER 99.95 MER 21.61 lock 83 | PER 99.95 MER 21.18 lock 81
+0x248 b0->ae base PER 99.95 MER 21.61 lock 83 | PER 99.93 MER 21.40 lock 81
+0x248 b0->b8 base PER 99.95 MER 21.61 lock 83 | PER 99.95 MER 21.41 lock 83
+0x248 b0->a8 base PER 99.95 MER 21.61 lock 83 | PER 99.92 MER 21.45 lock 83
+0x249 1a->1b base PER 99.92 MER 21.32 lock 83 | PER 99.93 MER 21.34 lock 81
+0x249 1a->19 base PER 99.92 MER 21.32 lock 83 | PER 99.96 MER 21.34 lock 83
+0x249 1a->1c base PER 99.92 MER 21.32 lock 83 | PER 99.93 MER 21.36 lock 81
+0x249 1a->18 base PER 99.92 MER 21.32 lock 83 | PER 99.96 MER 21.32 lock 81
+0x249 1a->22 base PER 99.92 MER 21.32 lock 83 | PER 99.95 MER 21.38 lock 78
+0x249 1a->12 base PER 99.92 MER 21.32 lock 83 | PER 99.91 MER 21.32 lock 83
+0x24a 00->01 base PER 99.95 MER 21.31 lock 83 | PER 99.94 MER 21.22 lock 83
+0x24a 00->ff base PER 99.95 MER 21.31 lock 83 | PER 99.92 MER 21.19 lock 83
+0x24a 00->02 base PER 99.95 MER 21.31 lock 83 | PER 99.92 MER 21.24 lock 83
+0x24a 00->fe base PER 99.95 MER 21.31 lock 83 | PER 99.93 MER 21.31 lock 83
+0x24a 00->08 base PER 99.95 MER 21.31 lock 83 | PER 98.85 MER 21.10 lock 83
+0x24a 00->f8 base PER 99.95 MER 21.31 lock 83 | PER 99.04 MER 21.19 lock 86
+0x24b a6->a7 base PER 99.92 MER 21.45 lock 86 | PER 100.00 MER nan lock 0
+0x24b a6->a5 base PER 99.92 MER 21.45 lock 86 | PER 95.69 MER 21.31 lock 36
+0x24b a6->a8 base PER 99.92 MER 21.45 lock 86 | PER 99.86 MER 21.08 lock 83
+0x24b a6->a4 base PER 99.92 MER 21.45 lock 86 | PER 99.88 MER 21.29 lock 83
+0x24b a6->ae base PER 99.92 MER 21.45 lock 86 | PER 99.91 MER 21.29 lock 83
+0x24b a6->9e base PER 99.92 MER 21.45 lock 86 | PER 99.94 MER 21.41 lock 81
+0x24c 07->08 base PER 99.95 MER 21.26 lock 83 | PER 99.97 MER 21.37 lock 81
+0x24c 07->06 base PER 99.95 MER 21.26 lock 83 | PER 99.97 MER 21.41 lock 81
+0x24c 07->09 base PER 99.95 MER 21.26 lock 83 | PER 99.92 MER 21.37 lock 83
+0x24c 07->05 base PER 99.95 MER 21.26 lock 83 | PER 99.96 MER 21.57 lock 83
+0x24c 07->0f base PER 99.95 MER 21.26 lock 83 | PER 99.95 MER 21.25 lock 86
+# focused Sun  6 Dec 2026 01:33:45 EET
+0x18c a8->a9 base PER 83.14 MER 21.86 lock 81 good 1636 | PER 86.78 MER 21.85 lock 81 good 1271
+0x18c a8->a7 base PER 83.14 MER 21.86 lock 81 good 1636 | PER 96.75 MER 21.76 lock 81 good 300
+0x18c a8->aa base PER 83.14 MER 21.86 lock 81 good 1636 | PER 99.34 MER 21.66 lock 81 good 59
+0x18c a8->a6 base PER 83.14 MER 21.86 lock 81 good 1636 | PER 99.93 MER 21.74 lock 21 good 2
+0x18c a8->b0 base PER 83.14 MER 21.86 lock 81 good 1636 | PER 100.00 MER nan lock 0 good 0
+0x18c a8->a0 base PER 83.14 MER 21.86 lock 81 good 1636 | PER 100.00 MER nan lock 0 good 0
+0x192 00->01 base PER 99.95 MER 21.65 lock 78 good 4 | PER 100.00 MER nan lock 0 good 0
+0x192 00->ff base PER 99.95 MER 21.65 lock 78 good 4 | PER 100.00 MER nan lock 0 good 0
+0x192 00->02 base PER 99.95 MER 21.65 lock 78 good 4 | PER 99.89 MER 21.44 lock 81 good 9
+0x192 00->fe base PER 99.95 MER 21.65 lock 78 good 4 | PER 100.00 MER nan lock 0 good 0
+0x192 00->08 base PER 99.95 MER 21.65 lock 78 good 4 | PER 99.75 MER 21.32 lock 78 good 21
+0x192 00->f8 base PER 99.95 MER 21.65 lock 78 good 4 | PER 100.00 MER nan lock 0 good 0
+0x193 0f->10 base PER 98.99 MER 21.53 lock 78 good 91 | PER 100.00 MER nan lock 0 good 0
+0x193 0f->0e base PER 98.99 MER 21.53 lock 78 good 91 | PER 100.00 MER nan lock 0 good 0
+0x193 0f->11 base PER 98.99 MER 21.53 lock 78 good 91 | PER 100.00 MER nan lock 0 good 0
+0x193 0f->0d base PER 98.99 MER 21.53 lock 78 good 91 | PER 100.00 MER nan lock 0 good 0
+0x193 0f->17 base PER 98.99 MER 21.53 lock 78 good 91 | PER 99.97 MER 21.65 lock 100 good 3
+0x193 0f->07 base PER 98.99 MER 21.53 lock 78 good 91 | PER 99.96 MER 21.53 lock 100 good 4
+0x194 ff->00 base PER 99.95 MER 21.32 lock 78 good 4 | PER 100.00 MER nan lock 0 good 0
+0x194 ff->fe base PER 99.95 MER 21.32 lock 78 good 4 | PER 100.00 MER nan lock 0 good 0
+0x194 ff->01 base PER 99.95 MER 21.32 lock 78 good 4 | PER 100.00 MER nan lock 0 good 0
+0x194 ff->fd base PER 99.95 MER 21.32 lock 78 good 4 | PER 100.00 MER nan lock 0 good 0
+0x194 ff->07 base PER 99.95 MER 21.32 lock 78 good 4 | PER 100.00 MER nan lock 0 good 0
+0x194 ff->f7 base PER 99.95 MER 21.32 lock 78 good 4 | PER 100.00 MER nan lock 0 good 0
+0x1a7 01->02 base PER 99.68 MER 21.46 lock 81 good 28 | PER 99.80 MER 21.49 lock 81 good 17
+0x1a7 01->00 base PER 99.68 MER 21.46 lock 81 good 28 | PER 99.88 MER 21.60 lock 81 good 10
+0x1a7 01->03 base PER 99.68 MER 21.46 lock 81 good 28 | PER 99.93 MER 21.49 lock 78 good 5
+0x1a7 01->ff base PER 99.68 MER 21.46 lock 81 good 28 | PER 99.96 MER 21.36 lock 70 good 3
+0x1a7 01->09 base PER 99.68 MER 21.46 lock 81 good 28 | PER 99.96 MER 21.52 lock 78 good 3
+0x1a7 01->f9 base PER 99.68 MER 21.46 lock 81 good 28 | PER 99.93 MER 21.40 lock 78 good 5
+0x1a8 01->02 base PER 99.95 MER 21.18 lock 78 good 4 | PER 99.93 MER 21.30 lock 78 good 5
+0x1a8 01->00 base PER 99.95 MER 21.18 lock 78 good 4 | PER 99.94 MER 21.54 lock 81 good 5
+0x1a8 01->03 base PER 99.95 MER 21.18 lock 78 good 4 | PER 99.91 MER 21.29 lock 78 good 8
+0x1a8 01->ff base PER 99.95 MER 21.18 lock 78 good 4 | PER 99.96 MER 21.57 lock 78 good 3
+0x1a8 01->09 base PER 99.95 MER 21.18 lock 78 good 4 | PER 99.97 MER 21.50 lock 79 good 2
+0x1a8 01->f9 base PER 99.95 MER 21.18 lock 78 good 4 | PER 99.82 MER 21.63 lock 78 good 15
+0x24c 07->08 base PER 98.31 MER 21.67 lock 78 good 155 | PER 98.16 MER 21.52 lock 81 good 166
+0x24c 07->06 base PER 98.31 MER 21.67 lock 78 good 155 | PER 98.31 MER 21.53 lock 78 good 151
+0x24c 07->09 base PER 98.31 MER 21.67 lock 78 good 155 | PER 99.76 MER 21.66 lock 81 good 20
+0x24c 07->05 base PER 98.31 MER 21.67 lock 78 good 155 | PER 99.66 MER 21.37 lock 78 good 30
+0x24c 07->0f base PER 98.31 MER 21.67 lock 78 good 155 | PER 99.98 MER 21.19 lock 81 good 2
+0x24c 07->ff base PER 98.31 MER 21.67 lock 78 good 155 | PER 92.53 MER 21.37 lock 89 good 16
+0x24e 05->06 base PER 99.37 MER 21.68 lock 78 good 56 | PER 99.62 MER 21.47 lock 81 good 32
+0x24e 05->04 base PER 99.37 MER 21.68 lock 78 good 56 | PER 99.96 MER 21.51 lock 81 good 3
+0x24e 05->07 base PER 99.37 MER 21.68 lock 78 good 56 | PER 99.96 MER 21.01 lock 78 good 3
+0x24e 05->03 base PER 99.37 MER 21.68 lock 78 good 56 | PER 99.95 MER 21.06 lock 78 good 3
+0x24e 05->0d base PER 99.37 MER 21.68 lock 78 good 56 | PER 99.86 MER 20.80 lock 81 good 7
+0x24e 05->fd base PER 99.37 MER 21.68 lock 78 good 56 | PER 99.94 MER 21.23 lock 81 good 4
+0x258 45->46 base PER 99.96 MER 21.36 lock 81 good 3 | PER 99.93 MER 20.99 lock 78 good 4
+0x258 45->44 base PER 99.96 MER 21.36 lock 81 good 3 | PER 99.89 MER 20.88 lock 81 good 6
+0x258 45->47 base PER 99.96 MER 21.36 lock 81 good 3 | PER 99.76 MER 20.52 lock 59 good 6
+0x258 45->43 base PER 99.96 MER 21.36 lock 81 good 3 | PER 99.85 MER 20.65 lock 81 good 6
+0x258 45->4d base PER 99.96 MER 21.36 lock 81 good 3 | PER 90.02 MER 16.91 lock 70 good 15
+0x258 45->3d base PER 99.96 MER 21.36 lock 81 good 3 | PER 95.20 MER 21.06 lock 78 good 13
+0x25a e5->e6 base PER 99.86 MER 20.96 lock 81 good 7 | PER 99.92 MER 21.16 lock 81 good 5
+0x25a e5->e4 base PER 99.86 MER 20.96 lock 81 good 7 | PER 99.96 MER 21.31 lock 81 good 3
+0x25a e5->e7 base PER 99.86 MER 20.96 lock 81 good 7 | PER 99.95 MER 21.39 lock 81 good 4
+0x25a e5->e3 base PER 99.86 MER 20.96 lock 81 good 7 | PER 99.93 MER 21.22 lock 81 good 4
+0x25a e5->ed base PER 99.86 MER 20.96 lock 81 good 7 | PER 99.78 MER 20.87 lock 81 good 9
+0x25a e5->dd base PER 99.86 MER 20.96 lock 81 good 7 | PER 99.79 MER 20.88 lock 74 good 7
+0x25c 3f->40 base PER 99.78 MER 21.12 lock 78 good 10 | PER 99.77 MER 21.12 lock 78 good 8
+0x25c 3f->3e base PER 99.78 MER 21.12 lock 78 good 10 | PER 99.83 MER 20.92 lock 81 good 6
+0x25c 3f->41 base PER 99.78 MER 21.12 lock 78 good 10 | PER 99.86 MER 21.03 lock 78 good 6
+0x25c 3f->3d base PER 99.78 MER 21.12 lock 78 good 10 | PER 99.93 MER 20.89 lock 78 good 4
+0x25c 3f->47 base PER 99.78 MER 21.12 lock 78 good 10 | PER 99.86 MER 21.25 lock 81 good 7
+0x25c 3f->37 base PER 99.78 MER 21.12 lock 78 good 10 | PER 99.83 MER 20.22 lock 74 good 7
+0x25d cd->ce base PER 99.75 MER 20.80 lock 78 good 9 | PER 100.00 MER nan lock 0 good 0
+0x25d cd->cc base PER 99.75 MER 20.80 lock 78 good 9 | PER 96.15 MER 21.14 lock 85 good 14
+0x25d cd->cf base PER 99.75 MER 20.80 lock 78 good 9 | PER 100.00 MER nan lock 0 good 0
+0x25d cd->cb base PER 99.75 MER 20.80 lock 78 good 9 | PER 47.06 MER 19.24 lock 52 good 12
+0x25d cd->d5 base PER 99.75 MER 20.80 lock 78 good 9 | PER 99.93 MER 20.94 lock 81 good 4
+0x25d cd->c5 base PER 99.75 MER 20.80 lock 78 good 9 | PER 99.90 MER 21.01 lock 81 good 6
+0x261 65->66 base PER 99.97 MER 20.85 lock 78 good 2 | PER 99.97 MER 21.09 lock 81 good 2
+0x261 65->64 base PER 99.97 MER 20.85 lock 78 good 2 | PER 99.94 MER 21.19 lock 81 good 4
+0x261 65->67 base PER 99.97 MER 20.85 lock 78 good 2 | PER 98.99 MER 21.48 lock 81 good 89
+0x261 65->63 base PER 99.97 MER 20.85 lock 78 good 2 | PER 96.80 MER 21.29 lock 78 good 292
+0x261 65->6d base PER 99.97 MER 20.85 lock 78 good 2 | PER 99.97 MER 21.50 lock 74 good 2
+0x261 65->5d base PER 99.97 MER 20.85 lock 78 good 2 | PER 99.98 MER 20.99 lock 78 good 1
+0x263 02->03 base PER 99.92 MER 21.32 lock 81 good 7 | PER 99.93 MER 21.17 lock 78 good 5
+0x263 02->01 base PER 99.92 MER 21.32 lock 81 good 7 | PER 99.89 MER 21.13 lock 78 good 7
+0x263 02->04 base PER 99.92 MER 21.32 lock 81 good 7 | PER 99.81 MER 19.97 lock 78 good 8
+0x263 02->00 base PER 99.92 MER 21.32 lock 81 good 7 | PER 99.71 MER 20.81 lock 74 good 10
+0x263 02->0a base PER 99.92 MER 21.32 lock 81 good 7 | PER 99.44 MER 19.87 lock 74 good 10
+0x263 02->fa base PER 99.92 MER 21.32 lock 81 good 7 | PER 99.19 MER 20.89 lock 41 good 6
+0x286 82->83 base PER 99.75 MER 20.98 lock 81 good 8 | PER 99.81 MER 21.05 lock 78 good 7
+0x286 82->81 base PER 99.75 MER 20.98 lock 81 good 8 | PER 99.82 MER 20.98 lock 78 good 7
+0x286 82->84 base PER 99.75 MER 20.98 lock 81 good 8 | PER 99.88 MER 21.13 lock 78 good 6
+0x286 82->80 base PER 99.75 MER 20.98 lock 81 good 8 | PER 99.92 MER 20.98 lock 81 good 4
+0x286 82->8a base PER 99.75 MER 20.98 lock 81 good 8 | PER 99.86 MER 21.13 lock 78 good 8
+0x286 82->7a base PER 99.75 MER 20.98 lock 81 good 8 | PER 100.00 MER nan lock 0 good 0
+0x2b8 70->71 base PER 99.87 MER 20.92 lock 78 good 7 | PER 99.82 MER 20.85 lock 78 good 7
+0x2b8 70->6f base PER 99.87 MER 20.92 lock 78 good 7 | PER 99.42 MER 20.52 lock 78 good 12
+0x2b8 70->72 base PER 99.87 MER 20.92 lock 78 good 7 | PER 99.47 MER 20.57 lock 52 good 5
+0x2b8 70->6e base PER 99.87 MER 20.92 lock 78 good 7 | PER 99.09 MER 20.47 lock 48 good 7
+0x2b8 70->78 base PER 99.87 MER 20.92 lock 78 good 7 | PER 99.77 MER 20.61 lock 78 good 7
+0x2b8 70->68 base PER 99.87 MER 20.92 lock 78 good 7 | PER 99.66 MER 20.66 lock 74 good 8
+0x2c2 18->19 base PER 99.79 MER 20.76 lock 81 good 8 | PER 100.00 MER nan lock 0 good 0
+0x2c2 18->17 base PER 99.79 MER 20.76 lock 81 good 8 | PER 100.00 MER nan lock 0 good 0
+0x2c2 18->1a base PER 99.79 MER 20.76 lock 81 good 8 | PER 99.94 MER 20.89 lock 81 good 4
+0x2c2 18->16 base PER 99.79 MER 20.76 lock 81 good 8 | PER 99.83 MER 20.55 lock 78 good 9
+0x2c2 18->20 base PER 99.79 MER 20.76 lock 81 good 8 | PER 99.75 MER 20.82 lock 78 good 7
+0x2c2 18->10 base PER 99.79 MER 20.76 lock 81 good 8 | PER 99.81 MER 20.70 lock 81 good 6
+0x2e6 1e->1f base PER 99.76 MER 20.84 lock 78 good 10 | PER 99.53 MER 20.53 lock 81 good 11
+0x2e6 1e->1d base PER 99.76 MER 20.84 lock 78 good 10 | PER 99.66 MER 20.71 lock 78 good 12
+0x2e6 1e->20 base PER 99.76 MER 20.84 lock 78 good 10 | PER 99.94 MER 21.14 lock 74 good 4
+0x2e6 1e->1c base PER 99.76 MER 20.84 lock 78 good 10 | PER 99.80 MER 20.66 lock 79 good 8
+0x2e6 1e->26 base PER 99.76 MER 20.84 lock 78 good 10 | PER 99.60 MER 20.69 lock 78 good 11
+0x2e6 1e->16 base PER 99.76 MER 20.84 lock 78 good 10 | PER 100.00 MER nan lock 0 good 0

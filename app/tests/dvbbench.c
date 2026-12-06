@@ -52,16 +52,59 @@ static void f1_config(int cfg /* 0..2 */, int fft8k)
 	wr(0x1d5, 14, 0, (int)(R7[cfg] * 7 * 2048 * 8 / (1000 * bwc)));
 }
 
+extern int r82xx_vga_pin_mode, r82xx_imr_cal, r82xx_imr_use;
 static uint32_t FREQ;
+/* d:ADDR,VAL[+d:ADDR,VAL...]  demodulator bytes (page<<8|offset, hex). Every byte used by any config is
+   restored to its original value before each config, so 'base' really is the default. */
+static int d_addr[64], d_orig[64], n_d;
+static int t_reg[64], t_orig[64], n_t;            /* tuner registers touched by r: configs, restored before each config */
+static void d_capture(const char **cfg, int ncfg)
+{
+	for (int k = 0; k < ncfg; k++) {
+		const char *q = cfg[k];
+		while (q && (q = strstr(q, "d:"))) {
+			unsigned a, v;
+			if (sscanf(q, "d:%x,%x", &a, &v) == 2 && n_d < 64) {
+				int dup = 0; for (int i = 0; i < n_d; i++) if (d_addr[i] == (int)a) dup = 1;
+				if (!dup) { d_addr[n_d] = (int)a; d_orig[n_d] = dvb_demod_field(c, (int)a, 7, 0, -1); n_d++; }
+			}
+			q = strchr(q, '+'); if (q) q++;
+		}
+	}
+	for (int i = 0; i < n_d; i++) printf("demod 0x%03x original %02x\n", d_addr[i], d_orig[i]);
+	for (int k = 0; k < ncfg; k++) {
+		const char *q = cfg[k];
+		while (q && (q = strstr(q, "r:"))) {
+			unsigned rg, mk, vl;
+			if (sscanf(q, "r:%x,%x,%x", &rg, &mk, &vl) == 3 && n_t < 64) {
+				int dup = 0; for (int i = 0; i < n_t; i++) if (t_reg[i] == (int)rg) dup = 1;
+				if (!dup) { t_reg[n_t] = (int)rg; t_orig[n_t] = dvb_tuner_reg(c, (int)rg, -1, 0); printf("tuner 0x%02x original %02x\n", t_reg[n_t], t_orig[n_t]); n_t++; }
+			}
+			q += 2;
+		}
+	}
+}
 /* tuner configs:  g:TENTHS (manual gain)  lm:L,M,V (LNA, mixer, VGA index)  lpf:N  hpf:N  imr:P,G  lo:HZ */
 static void apply(const char *name, int fft8k)
 {
 	int a1, a2, a3;
 	/* back to the normal state first */
 	dvb_set_tuning(c, NULL);
+	r82xx_vga_pin_mode = !strncmp(name, "pin", 3);
+	r82xx_imr_use = strstr(name, "cal") != NULL;   /* cal: calibrated image rejection trims */   /* pin: VGA follows the demodulator IF AGC */
 	dvb_set_gain(c, -1);
 	dvb_tune_offset(c, FREQ, 8000000, strncmp(name, "lo:", 3) ? 0 : atoi(name + 3), 3000);
 	dvb_tuner_reg(c, 0x0b, 0x0b, 0xef);
+	for (int i = 0; i < n_d; i++) dvb_demod_field(c, d_addr[i], 7, 0, d_orig[i]);
+	for (int i = 0; i < n_t; i++) dvb_tuner_reg(c, t_reg[i], t_orig[i], 0xff);
+	if (strstr(name, "d:")) {
+		const char *q = name;
+		while (q && (q = strstr(q, "d:"))) {
+			unsigned a, v;
+			if (sscanf(q, "d:%x,%x", &a, &v) == 2) dvb_demod_field(c, (int)a, 7, 0, (int)v);
+			q = strchr(q, '+'); if (q) q++;
+		}
+	}
 	/* r:REG,MASK,VAL[+r:REG,MASK,VAL...]  any tuner register(s), hex, after tuning */
 	if (!strncmp(name, "r:", 2)) {
 		const char *q = name;
@@ -106,12 +149,15 @@ int main(int argc, char **argv)
 	const char **cfg = argc > 4 ? (const char **)argv + 4 : defcfg;
 	int ncfg = argc > 4 ? argc - 4 : 4;
 	char err[64];
+	r82xx_imr_cal = 1;
 	c = dvb_open(0, -1, 0, err, sizeof err);
 	if (!c) { printf("open: %s\n", err); return 1; }
 	FREQ = (uint32_t)(mhz * 1e6);
 	dvb_tune(c, FREQ, 8000000, 4000);
 	sleep(2);
 	int fft8k = (rd(0x351, 2, 2) == 1);
+	{ dvb_signal s0; dvb_get_signal(c, &s0); printf("TPS: %s %s guard %s FFT %s\n", s0.modulation, s0.code_rate, s0.guard, s0.fft); }
+	d_capture(cfg, ncfg);
 	printf("%.1f MHz, FFT %s, %d s x %d rounds per config. Function 1 criterion now: reg0=%d reg1=%d\n",
 		mhz, fft8k ? "8K" : "2K", secs, rounds, rd(0x322, 0, 0), rd(0x31a, 15, 3));
 	FILE *log = fopen("bench.jsonl", "a");
@@ -126,6 +172,7 @@ int main(int argc, char **argv)
 				if (rd(0x351, 6, 3) == 11) { lt = now() - t0; break; }
 			}
 			dvb_get_signal(c, &s);                       /* resets the PER window */
+			uint64_t pk0 = s.packets; double tp0 = now();
 			int n = 0, lk = 0, drops = 0, prev = 1, nm = 0;
 			double mer = 0, ber = 0;
 			while (now() - t0 < secs) {
@@ -138,8 +185,8 @@ int main(int argc, char **argv)
 			}
 			dvb_get_signal(c, &s);
 			res_t x = {lt < 0 ? secs * 0.5 : lt, n ? (double)lk / n : 0, nm ? mer / nm : NAN, n ? ber / n : 0, s.per, drops, 1};
-			printf("round %d %-5s lock after %4.1f s  locked %3.0f%%  MER %5.1f dB  preRS-BER %6.0f  PER %5.1f%%  dropouts %.0f\n",
-				r + 1, cfg[k], x.lock_t, x.lockfrac * 100, x.mer, x.ber, x.per * 100, x.drops);
+			printf("round %d %-5s lock after %4.1f s  locked %3.0f%%  MER %5.1f dB  preRS-BER %6.0f  PER %5.1f%%  dropouts %.0f  good pkt/s %.0f\n",
+				r + 1, cfg[k], x.lock_t, x.lockfrac * 100, x.mer, x.ber, x.per * 100, x.drops, (s.packets - pk0) / (now() - tp0) * (1 - s.per));
 			fflush(stdout);
 			if (log) fprintf(log, "{\"t\":%ld,\"mhz\":%.1f,\"cfg\":\"%s\",\"round\":%d,\"lock_s\":%.2f,\"locked\":%.3f,\"mer\":%.2f,\"ber\":%.0f,\"per\":%.4f,\"drops\":%.0f}\n",
 				(long)time(NULL), mhz, cfg[k], r + 1, x.lock_t, x.lockfrac, x.mer, x.ber, x.per, x.drops);

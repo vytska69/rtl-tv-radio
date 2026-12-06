@@ -1,0 +1,31 @@
+570.0 MHz, FFT 8K, 10 s x 6 rounds per config. Function 1 criterion now: reg0=0 reg1=0
+round 1 base  lock after  0.3 s  locked  78%  MER  21.3 dB  preRS-BER  29434  PER  95.7%  dropouts 5  good pkt/s 395
+round 1 d:261,63 lock after  0.3 s  locked  86%  MER  21.2 dB  preRS-BER  28481  PER  99.4%  dropouts 5  good pkt/s 59
+round 1 base  lock after  0.3 s  locked  86%  MER  20.9 dB  preRS-BER  27269  PER  99.9%  dropouts 5  good pkt/s 5
+round 1 d:261,67 lock after  0.3 s  locked  83%  MER  20.8 dB  preRS-BER  27269  PER  99.8%  dropouts 5  good pkt/s 8
+round 2 base  lock after  0.3 s  locked  86%  MER  20.7 dB  preRS-BER  27269  PER  99.6%  dropouts 5  good pkt/s 10
+round 2 d:261,63 lock after  0.4 s  locked  86%  MER  20.6 dB  preRS-BER  27269  PER  99.8%  dropouts 5  good pkt/s 8
+round 2 base  lock after  0.3 s  locked  83%  MER  20.9 dB  preRS-BER  27269  PER  99.7%  dropouts 5  good pkt/s 10
+round 2 d:261,67 lock after  0.4 s  locked  81%  MER  20.7 dB  preRS-BER  28545  PER  99.8%  dropouts 5  good pkt/s 8
+round 3 base  lock after  0.3 s  locked  86%  MER  20.7 dB  preRS-BER  27269  PER  99.9%  dropouts 5  good pkt/s 7
+round 3 d:261,63 lock after  0.3 s  locked  83%  MER  20.6 dB  preRS-BER  27269  PER  99.9%  dropouts 5  good pkt/s 7
+round 3 base  lock after  0.3 s  locked  86%  MER  20.6 dB  preRS-BER  25994  PER  99.7%  dropouts 5  good pkt/s 9
+round 3 d:261,67 lock after  0.3 s  locked  86%  MER  20.6 dB  preRS-BER  25994  PER  99.7%  dropouts 5  good pkt/s 9
+round 4 base  lock after  0.3 s  locked  28%  MER  20.2 dB  preRS-BER  40024  PER  99.6%  dropouts 2  good pkt/s 3
+round 4 d:261,63 lock after  4.8 s  locked  80%  MER  20.1 dB  preRS-BER  26504  PER  99.0%  dropouts 3  good pkt/s 11
+round 4 base  lock after  0.3 s  locked  86%  MER  20.2 dB  preRS-BER  27267  PER  99.4%  dropouts 5  good pkt/s 11
+round 4 d:261,67 lock after  0.3 s  locked  61%  MER  20.7 dB  preRS-BER  37474  PER  99.7%  dropouts 4  good pkt/s 7
+round 5 base  lock after  2.5 s  locked  86%  MER  20.5 dB  preRS-BER  26176  PER  99.5%  dropouts 4  good pkt/s 11
+round 5 d:261,63 lock after  0.3 s  locked  83%  MER  20.7 dB  preRS-BER  27272  PER  99.8%  dropouts 5  good pkt/s 7
+round 5 base  lock after  0.3 s  locked  42%  MER  20.3 dB  preRS-BER  34922  PER  99.6%  dropouts 3  good pkt/s 5
+round 5 d:261,67 lock after  0.3 s  locked  75%  MER  20.4 dB  preRS-BER  28545  PER  99.5%  dropouts 4  good pkt/s 9
+round 6 base  lock after  0.4 s  locked  25%  MER  20.3 dB  preRS-BER  41300  PER  99.2%  dropouts 2  good pkt/s 4
+round 6 d:261,63 lock after  0.4 s  locked  75%  MER  20.1 dB  preRS-BER  29820  PER  99.4%  dropouts 5  good pkt/s 13
+round 6 base  lock after  0.4 s  locked  56%  MER  20.1 dB  preRS-BER  29820  PER  99.5%  dropouts 4  good pkt/s 7
+round 6 d:261,67 lock after  0.9 s  locked  76%  MER  20.3 dB  preRS-BER  30420  PER  99.4%  dropouts 4  good pkt/s 10
+SUMMARY 570.0 MHz (averages over 6 rounds)
+config  lock-time  locked   MER     preRS-BER   PER     dropouts
+base      0.7 s     65%   20.6 dB     31912    98.9%   3.8
+d:261,63    1.1 s     82%   20.5 dB     27769    99.5%   4.7
+base      0.3 s     73%   20.5 dB     28757    99.6%   4.5
+d:261,67    0.5 s     77%   20.6 dB     29708    99.7%   4.5

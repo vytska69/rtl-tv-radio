@@ -1,0 +1,43 @@
+570.0 MHz, FFT 8K, 10 s x 3 rounds per config. Function 1 criterion now: reg0=0 reg1=0
+round 1 base  lock after  0.3 s  locked  83%  MER  21.1 dB  preRS-BER  26665  PER  99.3%  dropouts 5
+round 1 d:1a6,cd lock after  0.3 s  locked  86%  MER  21.1 dB  preRS-BER  27269  PER 100.0%  dropouts 5
+round 1 d:161,34 lock after  0.3 s  locked  83%  MER  21.0 dB  preRS-BER  27269  PER  99.9%  dropouts 5
+round 1 d:1a6,cd+d:161,34 lock after  0.3 s  locked  86%  MER  21.0 dB  preRS-BER  27269  PER  99.9%  dropouts 5
+round 1 d:188,00 lock after  0.3 s  locked  81%  MER  21.1 dB  preRS-BER  28545  PER  99.9%  dropouts 5
+round 1 d:188,03 lock after  0.4 s  locked  81%  MER  21.0 dB  preRS-BER  29820  PER  99.9%  dropouts 5
+round 1 d:188,06 lock after  0.6 s  locked  71%  MER  21.0 dB  preRS-BER  32736  PER 100.0%  dropouts 4
+round 1 d:195,08+d:196,10+d:197,10+d:198,20+d:199,11+d:19a,19+d:19b,1b+d:19c,1c lock after  0.3 s  locked  83%  MER  21.0 dB  preRS-BER  28545  PER  99.9%  dropouts 5
+round 1 d:195,20+d:196,40+d:197,40+d:198,80+d:199,44+d:19a,64+d:19b,6e+d:19c,72 lock after  0.3 s  locked  81%  MER  21.0 dB  preRS-BER  28545  PER  99.9%  dropouts 5
+round 1 base  lock after  0.3 s  locked  86%  MER  21.0 dB  preRS-BER  25994  PER  99.9%  dropouts 5
+round 2 base  lock after  0.3 s  locked  86%  MER  21.0 dB  preRS-BER  27269  PER  99.9%  dropouts 5
+round 2 d:1a6,cd lock after  0.3 s  locked  86%  MER  20.9 dB  preRS-BER  25994  PER  99.9%  dropouts 5
+round 2 d:161,34 lock after  0.3 s  locked  83%  MER  20.9 dB  preRS-BER  27272  PER  99.9%  dropouts 5
+round 2 d:1a6,cd+d:161,34 lock after  0.5 s  locked  83%  MER  20.8 dB  preRS-BER  27272  PER  99.9%  dropouts 5
+round 2 d:188,00 lock after  0.3 s  locked  84%  MER  21.0 dB  preRS-BER  27062  PER  99.9%  dropouts 6
+round 2 d:188,03 lock after  0.4 s  locked  83%  MER  21.1 dB  preRS-BER  29820  PER  99.9%  dropouts 5
+round 2 d:188,06 lock after  0.6 s  locked  77%  MER  21.0 dB  preRS-BER  31424  PER  99.9%  dropouts 4
+round 2 d:195,08+d:196,10+d:197,10+d:198,20+d:199,11+d:19a,19+d:19b,1b+d:19c,1c lock after  0.3 s  locked  86%  MER  20.8 dB  preRS-BER  25994  PER  99.9%  dropouts 5
+round 2 d:195,20+d:196,40+d:197,40+d:198,80+d:199,44+d:19a,64+d:19b,6e+d:19c,72 lock after  0.3 s  locked  83%  MER  20.8 dB  preRS-BER  27269  PER  99.9%  dropouts 5
+round 2 base  lock after  0.3 s  locked  86%  MER  20.9 dB  preRS-BER  25994  PER  99.9%  dropouts 5
+round 3 base  lock after  0.3 s  locked  81%  MER  21.4 dB  preRS-BER  28545  PER  99.9%  dropouts 5
+round 3 d:1a6,cd lock after  0.3 s  locked  83%  MER  20.9 dB  preRS-BER  27269  PER  99.8%  dropouts 5
+round 3 d:161,34 lock after  0.3 s  locked  86%  MER  20.9 dB  preRS-BER  25994  PER  99.9%  dropouts 5
+round 3 d:1a6,cd+d:161,34 lock after  0.3 s  locked  86%  MER  20.9 dB  preRS-BER  25996  PER  99.9%  dropouts 5
+round 3 d:188,00 lock after  0.3 s  locked  83%  MER  20.9 dB  preRS-BER  27269  PER  99.9%  dropouts 5
+round 3 d:188,03 lock after  0.4 s  locked  81%  MER  20.8 dB  preRS-BER  28545  PER  99.9%  dropouts 5
+round 3 d:188,06 lock after  0.6 s  locked  74%  MER  21.0 dB  preRS-BER  32736  PER  99.9%  dropouts 4
+round 3 d:195,08+d:196,10+d:197,10+d:198,20+d:199,11+d:19a,19+d:19b,1b+d:19c,1c lock after  0.3 s  locked  83%  MER  21.1 dB  preRS-BER  27269  PER  99.9%  dropouts 5
+round 3 d:195,20+d:196,40+d:197,40+d:198,80+d:199,44+d:19a,64+d:19b,6e+d:19c,72 lock after  0.3 s  locked  86%  MER  20.9 dB  preRS-BER  25821  PER  99.9%  dropouts 5
+round 3 base  lock after  0.4 s  locked  86%  MER  21.1 dB  preRS-BER  27269  PER 100.0%  dropouts 5
+SUMMARY 570.0 MHz (averages over 3 rounds)
+config  lock-time  locked   MER     preRS-BER   PER     dropouts
+base      0.3 s     83%   21.2 dB     27493    99.7%   5.0
+d:1a6,cd    0.3 s     85%   21.0 dB     26844    99.9%   5.0
+d:161,34    0.3 s     84%   21.0 dB     26845    99.9%   5.0
+d:1a6,cd+d:161,34    0.4 s     85%   20.9 dB     26846    99.9%   5.0
+d:188,00    0.3 s     83%   21.0 dB     27625    99.9%   5.3
+d:188,03    0.4 s     81%   21.0 dB     29395    99.9%   5.0
+d:188,06    0.6 s     74%   21.0 dB     32298    99.9%   4.0
+d:195,08+d:196,10+d:197,10+d:198,20+d:199,11+d:19a,19+d:19b,1b+d:19c,1c    0.3 s     84%   21.0 dB     27269    99.9%   5.0
+d:195,20+d:196,40+d:197,40+d:198,80+d:199,44+d:19a,64+d:19b,6e+d:19c,72    0.3 s     83%   20.9 dB     27212    99.9%   5.0
+base      0.4 s     86%   21.0 dB     26419    99.9%   5.0

@@ -1,0 +1,11 @@
+services 0, playing sid -1
+570.0 MHz, default 0x18f = 2800
+round 1 0x2800  locked  80.9%  dropouts   9  packets/s   7880  PER 99.96%
+round 1 0x6800  locked 100.0%  dropouts   0  packets/s   9817  PER 99.96%
+round 1 0xffff  locked 100.0%  dropouts   0  packets/s   9756  PER 99.97%
+round 2 0x2800  locked  81.0%  dropouts   9  packets/s   7776  PER 99.96%
+round 2 0x6800  locked 100.0%  dropouts   0  packets/s   9421  PER 99.95%
+round 2 0xffff  locked 100.0%  dropouts   0  packets/s   9225  PER 99.96%
+round 3 0x2800  locked  81.2%  dropouts   9  packets/s   7444  PER 99.96%
+round 3 0x6800  locked 100.0%  dropouts   0  packets/s   8953  PER 99.95%
+round 3 0xffff  locked 100.0%  dropouts   0  packets/s   8962  PER 99.95%
