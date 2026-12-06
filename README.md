@@ -39,14 +39,18 @@ needs a signal of about 21–22 dB MER with this chip.
 * Automatic scan (Europe / Australia, VHF/UHF, custom range), radio-style manual tuner (step / seek, spoken results, preview).
 * Weak multiplexes stay in the list; their channels are filled in from the network tables (NIT + SDT other) of the strong ones.
   Selecting a weak multiplex keeps watching it ("DX watch") and starts playing when the signal allows.
-* Antenna aiming with spoken signal quality or an aiming tone (pitch follows quality, Android).
+* Antenna aiming with spoken signal quality or an aiming tone (pitch follows quality, Android). Voice aiming (Android) says
+  the share of error-free packets every 2 s: it hears multipath notches that the average signal level hides, so a spot a few
+  centimetres away that turns a dead multiplex into a clean picture can be found by ear.
+* Weak multiplexes do not drop out: the demodulator no longer resets itself while Reed-Solomon can still correct the stream.
 * Signal boost: per-multiplex receiver optimisation (tuner gain stages, image rejection, LO offset, IF filter, demodulator loops and
   interference cancellers), stored per frequency. Helps against overload; it cannot add signal the antenna does not deliver.
 * FFT mode / guard interval preset learned from a strong multiplex for weak ones.
 * Picture in the window or full screen, audio tracks (audio description), DVB subtitles, 7-day TV guide, "now on all channels",
   recording to `.ts`, favourites, rename / reorder, device report for unsupported dongles, keeps the display awake while watching.
-* iPhone remote: watch any channel on the iPhone and control everything – channels, TV guide, automatic and manual scan, gain,
-  bias-T, signal boost, recording on the Mac, receiver state and device report.
+* iPhone remote, laid out like the Mac app: picture, now/next with progress, channel list with filter, search, favourites and the
+  programme on air; control everything – channels, TV guide, automatic and manual scan, gain, bias-T, signal boost, recording on
+  the Mac, receiver state and device report. Full screen in landscape.
 
 **RTL Radio**
 * Tuning dial (arrows, typed frequency with Hz / kHz / MHz), seek over the whole tuning range, live spectrum.
