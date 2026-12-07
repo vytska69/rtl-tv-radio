@@ -72,6 +72,12 @@ struct r82xx_config {
 	int use_predetect;
 };
 
+struct r82xx_sect_type {
+	uint8_t		phase_y;
+	uint8_t		gain_x;
+	uint16_t	value;
+};
+
 struct r82xx_priv {
 	struct r82xx_config		*cfg;
 
@@ -95,6 +101,10 @@ struct r82xx_priv {
 	/* 0 (default): PLL sigma-delta dithering enabled (chip default).
 	 * 1: dithering disabled, for exact/repeatable tuning. */
 	int				disable_dither;
+
+	/* rtltv: image rejection calibration (ported from Linux r820t.c) */
+	int				imr_done;
+	struct r82xx_sect_type		imr_data[NUM_IMR];
 
 	void *rtl_dev;
 };

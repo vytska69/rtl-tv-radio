@@ -32,6 +32,7 @@ int rtlsdr_write_reg(rtlsdr_dev_t *dev, uint8_t block, uint16_t addr, uint16_t v
 uint16_t rtlsdr_read_reg(rtlsdr_dev_t *dev, uint8_t block, uint16_t addr, uint8_t len);
 void rtlsdr_set_i2c_repeater(rtlsdr_dev_t *dev, int on);
 extern int r82xx_vga_pin_mode;
+extern int r82xx_imr_cal;
 
 #define USBB 1
 #define SYSB 2
@@ -1152,6 +1153,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--align") && i + 1 < argc) align_mhz = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--diag") && i + 1 < argc) diag_mhz = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--pin")) pin_mode = 1;
+		else if (!strcmp(argv[i], "--imr")) r82xx_imr_cal = 1;
 		else if (!strcmp(argv[i], "--gain") && i + 1 < argc) man_gain = (int)(atof(argv[++i]) * 10);
 		else if (!strcmp(argv[i], "--inv") && i + 1 < argc) diag_inv = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-o") && i + 1 < argc) out_path = argv[++i];

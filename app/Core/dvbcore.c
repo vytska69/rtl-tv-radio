@@ -29,6 +29,20 @@ int rtlsdr_set_lna_mix(rtlsdr_dev_t *dev, int lna, int mix);
 #include <iconv.h>
 #endif
 
+extern int r82xx_vga_pin_mode;
+extern int r82xx_imr_cal;
+
+/* imr-agc-fix branch: A/B switches, read once at dvb_open.
+   RTLTV_IMR=0 disables the tuner image rejection calibration (default on).
+   RTLTV_PIN=0 keeps the old fixed IF VGA in auto gain mode (default: VGA follows the RTL2832 IF AGC, like Linux). */
+static int env_on(const char *name, int def)
+{
+	const char *v = getenv(name);
+	if (!v || !*v) return def;
+	return !(v[0] == '0' || v[0] == 'n' || v[0] == 'N' || v[0] == 'f' || v[0] == 'F');
+}
+static int pin_enabled = 1;
+
 uint16_t rtlsdr_demod_read_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t addr, uint8_t len);
 int rtlsdr_demod_write_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t addr, uint16_t val, uint8_t len);
 int rtlsdr_write_reg(rtlsdr_dev_t *dev, uint8_t block, uint16_t addr, uint16_t val, uint8_t len);
@@ -1026,6 +1040,10 @@ dvb_ctx *dvb_open(int index, int gain, int bias, char *err, size_t errlen)
 	}
 	dvb_ctx *c = calloc(1, sizeof *c);
 	if (!c) return NULL;
+	r82xx_imr_cal = env_on("RTLTV_IMR", 1);      /* runs inside rtlsdr_open -> r82xx_init */
+	pin_enabled = env_on("RTLTV_PIN", 1);
+	fprintf(stderr, "rtltv: IMR calibration %s, IF VGA pin mode (auto gain) %s\n",
+		r82xx_imr_cal ? "on" : "off", pin_enabled ? "on" : "off");
 	if (rtlsdr_open(&c->dev, (uint32_t)index) < 0) {
 		if (err) snprintf(err, errlen, "busy");
 		free(c);
@@ -1093,11 +1111,13 @@ static void apply_gain(dvb_ctx *c, int gain)
 	if (gain >= 0) {
 		int extra = gain > 496 ? gain - 496 : 0;
 		int code = 8 + (extra + 17) / 35;
+		r82xx_vga_pin_mode = 0;             /* manual gain: fixed VGA code */
 		r82xx_vga_code = extra > 0 ? (code > 15 ? 15 : code) : -1;
 		rtlsdr_set_tuner_gain_mode(c->dev, 1);
 		rtlsdr_set_tuner_gain(c->dev, gain > 496 ? 496 : gain);
 	} else {
 		r82xx_vga_code = -1;
+		r82xx_vga_pin_mode = pin_enabled;   /* auto gain: IF VGA driven by the demodulator AGC pin */
 		rtlsdr_set_tuner_gain_mode(c->dev, 0);
 	}
 }
@@ -1289,6 +1309,7 @@ int dvb_channel_energy(dvb_ctx *c, uint32_t freq, uint32_t bw, double *above_db)
 	dwr(c, 0x00d, 0x83);
 	rtlsdr_set_tuner_bandwidth(c->dev, 8000000);
 	rtlsdr_set_sample_rate(c->dev, 2400000);
+	r82xx_vga_pin_mode = 0;                       /* SDR mode: no demod AGC, fixed VGA */
 	rtlsdr_set_tuner_gain_mode(c->dev, 1);        /* fixed gain: all captures comparable */
 	rtlsdr_set_tuner_gain(c->dev, 402);
 	/* channel: three captures across the occupied band; reference: both sides of the channel */
@@ -1364,7 +1385,11 @@ static void bk_apply_locked(dvb_ctx *c, int i, int v)
 	switch (k->kind) {
 	case BK_LNA: rtlsdr_set_lna_mix(c->dev, v, c->tun.mix); break;
 	case BK_MIX: rtlsdr_set_lna_mix(c->dev, c->tun.lna, v); break;
-	case BK_TUNER: rtlsdr_tuner_reg(c->dev, k->reg, v << k->b, k->a); break;
+	case BK_TUNER:
+		/* IMR knobs at 0 mean "default": keep the calibrated image rejection that r82xx_set_mux wrote */
+		if ((k->reg == 0x08 || k->reg == 0x09) && v == 0 && r82xx_imr_cal) break;
+		rtlsdr_tuner_reg(c->dev, k->reg, v << k->b, k->a);
+		break;
 	case BK_DEMOD: { field_t f = {(uint16_t)k->reg, (uint8_t)k->a, (uint8_t)k->b}; fwr(c, f, (uint32_t)v); break; }
 	default: break;
 	}
@@ -1373,6 +1398,7 @@ static void bk_apply_locked(dvb_ctx *c, int i, int v)
 static void tun_apply_locked(dvb_ctx *c)
 {
 	r82xx_vga_code = -1;
+	r82xx_vga_pin_mode = 0;                 /* boost profile = manual gain, fixed VGA */
 	rtlsdr_set_tuner_gain_mode(c->dev, 1);
 	for (int i = 0; i < DVB_TUNING_NKNOBS; i++) bk_apply_locked(c, i, *tun_field(&c->tun, i));
 	rtlsdr_set_i2c_repeater(c->dev, 0);

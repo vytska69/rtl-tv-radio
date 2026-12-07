@@ -25,6 +25,11 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "rtlsdr_i2c.h"
 #include "tuner_r82xx.h"
@@ -33,6 +38,10 @@
 int r82xx_vga_pin_mode = 0;
 /* rtltv/rtlradio: IF VGA code 0..15 (about -12..+40.5 dB, 3.5 dB steps); -1 = librtlsdr default 0x08 (16.3 dB) */
 int r82xx_vga_code = -1;
+/* rtltv: run image rejection calibration in r82xx_init (Linux r820t does this, librtlsdr never did) */
+int r82xx_imr_cal = 0;
+
+static int r82xx_imr_mem(uint32_t freq_hz);
 
 #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
 #define MHZ(x)		((x)*1000*1000)
@@ -420,11 +429,20 @@ static int r82xx_set_mux(struct r82xx_priv *priv, uint32_t freq)
 	if (rc < 0)
 		return rc;
 
-	rc = r82xx_write_reg_mask(priv, 0x08, 0x00, 0x3f);
-	if (rc < 0)
-		return rc;
+	/* image rejection: calibrated values for this range (Linux r820t_set_mux), 0 when not calibrated */
+	{
+		uint8_t reg08 = 0, reg09 = 0;
+		if (priv->imr_done) {
+			int m = r82xx_imr_mem(freq * 1000000);
+			reg08 = priv->imr_data[m].gain_x;
+			reg09 = priv->imr_data[m].phase_y;
+		}
+		rc = r82xx_write_reg_mask(priv, 0x08, reg08, 0x3f);
+		if (rc < 0)
+			return rc;
 
-	rc = r82xx_write_reg_mask(priv, 0x09, 0x00, 0x3f);
+		rc = r82xx_write_reg_mask(priv, 0x09, reg09, 0x3f);
+	}
 
 	return rc;
 }
@@ -1461,12 +1479,382 @@ int r82xx_set_dither(struct r82xx_priv *priv, int dither)
 	return 0;
 }
 
+/*
+ * rtltv: image rejection (IMR) calibration, ported from the Linux kernel
+ * driver drivers/media/tuners/r820t.c (r820t_imr_prepare ... r820t_imr_callibrate,
+ * Copyright (C) 2013 Mauro Carvalho Chehab, GPL-2.0).
+ *
+ * librtlsdr never calibrates IMR: registers 0x08/0x09 stay 0 on every tune.
+ * The Linux driver itself notes that its no_imr_cal option "emulates the same
+ * behaviour as what is done by rtl-sdr userspace library". With LO above RF and
+ * a 4.57 MHz IF, the image sits at RF + 9.14 MHz, i.e. on the next-but-one
+ * DVB-T channel, so a strong neighbour multiplex can cap the CNR of the wanted one.
+ *
+ * Enabled with r82xx_imr_cal = 1 before the device is opened (r82xx_init runs it).
+ */
+
+static void r82xx_msleep(int ms)
+{
+#ifdef _WIN32
+	Sleep((DWORD)ms);
+#else
+	usleep((useconds_t)ms * 1000);
+#endif
+}
+
+/* IMR memory index for a mux (LO) frequency, same ranges as Linux r820t freq_ranges[].imr_mem */
+static int r82xx_imr_mem(uint32_t freq_hz)
+{
+	uint32_t mhz = freq_hz / 1000000;
+	if (mhz < 110) return 0;
+	if (mhz < 220) return 1;
+	if (mhz < 450) return 2;
+	if (mhz < 650) return 3;
+	return 4;
+}
+
+static int r82xx_imr_prepare(struct r82xx_priv *priv)
+{
+	int rc;
+
+	memcpy(priv->regs, r82xx_init_array, sizeof(r82xx_init_array));
+
+	rc = r82xx_write_reg_mask(priv, 0x05, 0x20, 0x20);	/* lna off (air-in off) */
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg_mask(priv, 0x07, 0, 0x10);	/* mixer gain mode = manual */
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg_mask(priv, 0x0a, 0x0f, 0x0f);	/* filter corner = lowest */
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg_mask(priv, 0x0b, 0x60, 0x6f);	/* filter bw=+2cap, hp=5M */
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg_mask(priv, 0x0c, 0x0b, 0x9f);	/* adc=on, vga code mode, 26.5 dB */
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg_mask(priv, 0x0f, 0, 0x08);	/* ring clk = on */
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg_mask(priv, 0x18, 0x10, 0x10);	/* ring power = on */
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg_mask(priv, 0x1c, 0x02, 0x02);	/* from ring = ring pll in */
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg_mask(priv, 0x1e, 0x80, 0x80);	/* sw_pdect = det3 */
+	if (rc < 0) return rc;
+	return r82xx_write_reg_mask(priv, 0x06, 0x20, 0x20);	/* filt_3dB */
+}
+
+static int r82xx_multi_read(struct r82xx_priv *priv)
+{
+	int rc, i;
+	uint16_t sum = 0;
+	uint8_t data[2], min = 255, max = 0;
+
+	r82xx_msleep(5);
+	for (i = 0; i < 6; i++) {
+		rc = r82xx_read(priv, 0x00, data, sizeof(data));
+		if (rc < 0) return rc;
+		sum += data[1];
+		if (data[1] < min) min = data[1];
+		if (data[1] > max) max = data[1];
+	}
+	return sum - max - min;
+}
+
+static int r82xx_imr_cross(struct r82xx_priv *priv, struct r82xx_sect_type iq_point[3], uint8_t *x_direct)
+{
+	struct r82xx_sect_type cross[5];	/* (0,0)(0,Q-1)(0,I-1)(Q-1,0)(I-1,0) */
+	struct r82xx_sect_type tmp;
+	int i, rc;
+	uint8_t reg08, reg09;
+
+	reg08 = r82xx_read_cache_reg(priv, 8) & 0xc0;
+	reg09 = r82xx_read_cache_reg(priv, 9) & 0xc0;
+
+	tmp.gain_x = 0;
+	tmp.phase_y = 0;
+	tmp.value = 255;
+
+	for (i = 0; i < 5; i++) {
+		switch (i) {
+		case 0: cross[i].gain_x = reg08;              cross[i].phase_y = reg09; break;
+		case 1: cross[i].gain_x = reg08;              cross[i].phase_y = reg09 + 1; break;
+		case 2: cross[i].gain_x = reg08;              cross[i].phase_y = (reg09 | 0x20) + 1; break;
+		case 3: cross[i].gain_x = reg08 + 1;          cross[i].phase_y = reg09; break;
+		default: cross[i].gain_x = (reg08 | 0x20) + 1; cross[i].phase_y = reg09;
+		}
+		rc = r82xx_write_reg(priv, 0x08, cross[i].gain_x);
+		if (rc < 0) return rc;
+		rc = r82xx_write_reg(priv, 0x09, cross[i].phase_y);
+		if (rc < 0) return rc;
+		rc = r82xx_multi_read(priv);
+		if (rc < 0) return rc;
+		cross[i].value = (uint16_t)rc;
+		if (cross[i].value < tmp.value)
+			tmp = cross[i];
+	}
+
+	if ((tmp.phase_y & 0x1f) == 1) {	/* y-direction */
+		*x_direct = 0;
+		iq_point[0] = cross[0]; iq_point[1] = cross[1]; iq_point[2] = cross[2];
+	} else {				/* (0,0) or x-direction */
+		*x_direct = 1;
+		iq_point[0] = cross[0]; iq_point[1] = cross[3]; iq_point[2] = cross[4];
+	}
+	return 0;
+}
+
+static void r82xx_compre_cor(struct r82xx_sect_type iq[3])
+{
+	int i;
+	for (i = 3; i > 0; i--) {
+		if (iq[0].value > iq[i - 1].value) {
+			struct r82xx_sect_type t = iq[0];
+			iq[0] = iq[i - 1];
+			iq[i - 1] = t;
+		}
+	}
+}
+
+static int r82xx_compre_step(struct r82xx_priv *priv, struct r82xx_sect_type iq[3], uint8_t reg)
+{
+	int rc;
+	struct r82xx_sect_type tmp;
+
+	tmp.phase_y = iq[0].phase_y;
+	tmp.gain_x = iq[0].gain_x;
+
+	while (((tmp.gain_x & 0x1f) < IMR_TRIAL) && ((tmp.phase_y & 0x1f) < IMR_TRIAL)) {
+		if (reg == 0x08) tmp.gain_x++;
+		else tmp.phase_y++;
+		rc = r82xx_write_reg(priv, 0x08, tmp.gain_x);
+		if (rc < 0) return rc;
+		rc = r82xx_write_reg(priv, 0x09, tmp.phase_y);
+		if (rc < 0) return rc;
+		rc = r82xx_multi_read(priv);
+		if (rc < 0) return rc;
+		tmp.value = (uint16_t)rc;
+		if (tmp.value <= iq[0].value) iq[0] = tmp;
+		else return 0;
+	}
+	return 0;
+}
+
+static int r82xx_iq_tree(struct r82xx_priv *priv, struct r82xx_sect_type iq[3],
+			 uint8_t fix_val, uint8_t var_val, uint8_t fix_reg)
+{
+	int rc, i;
+	uint8_t tmp, var_reg = (fix_reg == 0x08) ? 0x09 : 0x08;
+
+	for (i = 0; i < 3; i++) {
+		rc = r82xx_write_reg(priv, fix_reg, fix_val);
+		if (rc < 0) return rc;
+		rc = r82xx_write_reg(priv, var_reg, var_val);
+		if (rc < 0) return rc;
+		rc = r82xx_multi_read(priv);
+		if (rc < 0) return rc;
+		iq[i].value = (uint16_t)rc;
+		if (fix_reg == 0x08) { iq[i].gain_x = fix_val; iq[i].phase_y = var_val; }
+		else { iq[i].phase_y = fix_val; iq[i].gain_x = var_val; }
+
+		if (i == 0) {
+			var_val++;
+		} else if (i == 1) {
+			if ((var_val & 0x1f) < 0x02) {
+				tmp = 2 - (var_val & 0x1f);
+				if (var_val & 0x20) { var_val &= 0xc0; var_val |= tmp; }
+				else var_val |= 0x20 | tmp;
+			} else {
+				var_val -= 2;
+			}
+		}
+	}
+	return 0;
+}
+
+static int r82xx_section(struct r82xx_priv *priv, struct r82xx_sect_type *iq_point)
+{
+	int rc;
+	struct r82xx_sect_type compare_iq[3], compare_bet[3];
+
+	if (!(iq_point->gain_x & 0x1f))
+		compare_iq[0].gain_x = ((iq_point->gain_x) & 0xdf) + 1;
+	else
+		compare_iq[0].gain_x = iq_point->gain_x - 1;
+	compare_iq[0].phase_y = iq_point->phase_y;
+	rc = r82xx_iq_tree(priv, compare_iq, compare_iq[0].gain_x, compare_iq[0].phase_y, 0x08);
+	if (rc < 0) return rc;
+	r82xx_compre_cor(compare_iq);
+	compare_bet[0] = compare_iq[0];
+
+	compare_iq[0].gain_x = iq_point->gain_x;
+	compare_iq[0].phase_y = iq_point->phase_y;
+	rc = r82xx_iq_tree(priv, compare_iq, compare_iq[0].gain_x, compare_iq[0].phase_y, 0x08);
+	if (rc < 0) return rc;
+	r82xx_compre_cor(compare_iq);
+	compare_bet[1] = compare_iq[0];
+
+	if ((iq_point->gain_x & 0x1f) == 0x00)
+		compare_iq[0].gain_x = ((iq_point->gain_x) | 0x20) + 1;
+	else
+		compare_iq[0].gain_x = iq_point->gain_x + 1;
+	compare_iq[0].phase_y = iq_point->phase_y;
+	rc = r82xx_iq_tree(priv, compare_iq, compare_iq[0].gain_x, compare_iq[0].phase_y, 0x08);
+	if (rc < 0) return rc;
+	r82xx_compre_cor(compare_iq);
+	compare_bet[2] = compare_iq[0];
+
+	r82xx_compre_cor(compare_bet);
+	*iq_point = compare_bet[0];
+	return 0;
+}
+
+static int r82xx_vga_adjust(struct r82xx_priv *priv)
+{
+	int rc;
+	uint8_t vga_count;
+
+	for (vga_count = 12; vga_count < 16; vga_count++) {
+		rc = r82xx_write_reg_mask(priv, 0x0c, vga_count, 0x0f);
+		if (rc < 0) return rc;
+		r82xx_msleep(10);
+		rc = r82xx_multi_read(priv);
+		if (rc < 0) return rc;
+		if (rc > 40 * 4) break;
+	}
+	return 0;
+}
+
+static int r82xx_iq(struct r82xx_priv *priv, struct r82xx_sect_type *iq_pont)
+{
+	struct r82xx_sect_type compare_iq[3];
+	int rc;
+	uint8_t x_direction = 0, dir_reg, other_reg;
+
+	r82xx_vga_adjust(priv);
+
+	rc = r82xx_imr_cross(priv, compare_iq, &x_direction);
+	if (rc < 0) return rc;
+	if (x_direction == 1) { dir_reg = 0x08; other_reg = 0x09; }
+	else { dir_reg = 0x09; other_reg = 0x08; }
+
+	r82xx_compre_cor(compare_iq);
+	rc = r82xx_compre_step(priv, compare_iq, dir_reg);
+	if (rc < 0) return rc;
+	rc = r82xx_iq_tree(priv, compare_iq, compare_iq[0].gain_x, compare_iq[0].phase_y, dir_reg);
+	if (rc < 0) return rc;
+	r82xx_compre_cor(compare_iq);
+	rc = r82xx_compre_step(priv, compare_iq, other_reg);
+	if (rc < 0) return rc;
+	rc = r82xx_iq_tree(priv, compare_iq, compare_iq[0].gain_x, compare_iq[0].phase_y, other_reg);
+	if (rc < 0) return rc;
+	r82xx_compre_cor(compare_iq);
+	rc = r82xx_section(priv, compare_iq);
+	if (rc < 0) return rc;
+
+	*iq_pont = compare_iq[0];
+
+	rc = r82xx_write_reg_mask(priv, 0x08, 0, 0x3f);
+	if (rc < 0) return rc;
+	return r82xx_write_reg_mask(priv, 0x09, 0, 0x3f);
+}
+
+static int r82xx_imr_one(struct r82xx_priv *priv, unsigned imr_mem, int im_flag)
+{
+	struct r82xx_sect_type imr_point;
+	int rc;
+	uint32_t ring_vco, ring_freq, ring_ref;
+	uint8_t n_ring, n;
+	int reg18, reg19, reg1f;
+
+	if (priv->cfg->xtal > 24000000)
+		ring_ref = priv->cfg->xtal / 2000;
+	else
+		ring_ref = priv->cfg->xtal / 1000;
+
+	n_ring = 15;
+	for (n = 0; n < 16; n++) {
+		if ((16 + n) * 8 * ring_ref >= 3100000) { n_ring = n; break; }
+	}
+
+	reg18 = r82xx_read_cache_reg(priv, 0x18);
+	reg19 = r82xx_read_cache_reg(priv, 0x19);
+	reg1f = r82xx_read_cache_reg(priv, 0x1f);
+
+	reg18 &= 0xf0;
+	reg18 |= n_ring;
+	ring_vco = (16 + n_ring) * 8 * ring_ref;
+	reg18 &= 0xdf;
+	reg19 &= 0xfc;
+	reg1f &= 0xfc;
+
+	switch (imr_mem) {
+	case 0: ring_freq = ring_vco / 48; reg18 |= 0x20; reg19 |= 0x03; reg1f |= 0x02; break;
+	case 1: ring_freq = ring_vco / 16; reg18 |= 0x00; reg19 |= 0x02; reg1f |= 0x00; break;
+	case 2: ring_freq = ring_vco / 8;  reg18 |= 0x00; reg19 |= 0x01; reg1f |= 0x03; break;
+	case 3: ring_freq = ring_vco / 6;  reg18 |= 0x20; reg19 |= 0x00; reg1f |= 0x03; break;
+	default: ring_freq = ring_vco / 4; reg18 |= 0x00; reg19 |= 0x00; reg1f |= 0x01; break;
+	}
+
+	rc = r82xx_write_reg(priv, 0x18, (uint8_t)reg18);
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg(priv, 0x19, (uint8_t)reg19);
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg(priv, 0x1f, (uint8_t)reg1f);
+	if (rc < 0) return rc;
+
+	/* mux input freq ~ rf_in freq */
+	rc = r82xx_set_mux(priv, (ring_freq - 5300) * 1000);
+	if (rc < 0) return rc;
+	rc = r82xx_set_pll(priv, (ring_freq - 5300) * 1000);
+	if (rc < 0) return rc;
+	if (!priv->has_lock) return -1;
+
+	if (im_flag) {
+		rc = r82xx_iq(priv, &imr_point);
+	} else {
+		imr_point = priv->imr_data[3];
+		r82xx_vga_adjust(priv);
+		rc = r82xx_section(priv, &imr_point);
+	}
+	if (rc < 0) return rc;
+
+	priv->imr_data[imr_mem < NUM_IMR ? imr_mem : NUM_IMR - 1] = imr_point;
+	return 0;
+}
+
+static int r82xx_imr_calibrate(struct r82xx_priv *priv)
+{
+	static const unsigned order[NUM_IMR] = {3, 1, 0, 2, 4};	/* same order as Linux */
+	int rc, i;
+
+	priv->imr_done = 0;
+	rc = r82xx_write(priv, 0x05, r82xx_init_array, sizeof(r82xx_init_array));
+	if (rc < 0) return rc;
+	rc = r82xx_imr_prepare(priv);
+	if (rc < 0) return rc;
+	for (i = 0; i < NUM_IMR; i++) {
+		rc = r82xx_imr_one(priv, order[i], i == 0);
+		if (rc < 0) {
+			fprintf(stderr, "r82xx IMR: calibration failed at mem %u (rc %d), IMR stays off\n", order[i], rc);
+			return rc;
+		}
+	}
+	priv->imr_done = 1;
+	for (i = 0; i < NUM_IMR; i++)
+		fprintf(stderr, "r82xx IMR: mem %d gain_x 0x%02x phase_y 0x%02x residual %u\n",
+			i, priv->imr_data[i].gain_x, priv->imr_data[i].phase_y, priv->imr_data[i].value);
+	return 0;
+}
+
 int r82xx_init(struct r82xx_priv *priv)
 {
 	int rc;
 
 	/* TODO: R828D might need r82xx_xtal_check() */
 	priv->xtal_cap_sel = XTAL_HIGH_CAP_0P;
+
+	/* rtltv: image rejection calibration (Linux r820t_imr_callibrate); failure leaves IMR off */
+	if (r82xx_imr_cal)
+		r82xx_imr_calibrate(priv);
+	else
+		priv->imr_done = 0;
 
 	/* Initialize registers */
 	rc = r82xx_write(priv, 0x05,
