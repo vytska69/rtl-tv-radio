@@ -29,6 +29,18 @@ int rtlsdr_set_lna_mix(rtlsdr_dev_t *dev, int lna, int mix);
 #include <iconv.h>
 #endif
 
+/* sens-tweaks branch: opt-in A/B switches, read at dvb_open (default off = old behaviour).
+   RTLTV_NODITHER=1  R82xx PLL sigma-delta dithering off (less LO phase noise / spurs, exact LO)
+   RTLTV_NOFLTEXT=1  R82xx "filter extension under weak signal" off (reg 0x1e bits 6:5 = 0): the IF filter
+                     no longer widens when the LNA runs near maximum, i.e. exactly on weak multiplexes
+                     (hayguen librtlsdr fork deactivated it "for a stable filter characteristic") */
+static int env_flag(const char *name)
+{
+	const char *v = getenv(name);
+	return v && (v[0] == '1' || v[0] == 'y' || v[0] == 'Y');
+}
+static int opt_nofltext = 0;
+
 uint16_t rtlsdr_demod_read_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t addr, uint8_t len);
 int rtlsdr_demod_write_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t addr, uint16_t val, uint8_t len);
 int rtlsdr_write_reg(rtlsdr_dev_t *dev, uint8_t block, uint16_t addr, uint16_t val, uint8_t len);
@@ -1048,6 +1060,10 @@ dvb_ctx *dvb_open(int index, int gain, int bias, char *err, size_t errlen)
 	memset(c->last_cc, 0xff, sizeof c->last_cc);
 
 	if (bias) rtlsdr_set_bias_tee(c->dev, 1);
+	opt_nofltext = env_flag("RTLTV_NOFLTEXT");
+	if (env_flag("RTLTV_NODITHER")) rtlsdr_set_dithering(c->dev, 0);
+	fprintf(stderr, "rtltv: PLL dither %s, filter extension %s\n",
+		env_flag("RTLTV_NODITHER") ? "off" : "on", opt_nofltext ? "off" : "on");
 	c->user_gain = gain;
 	apply_gain(c, gain);
 	demod_init(c);
@@ -1160,6 +1176,7 @@ int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int 
 	}
 	dwr(c, 0x15f, (uint8_t)(drd(c, 0x15f) & ~1));   /* automatic mode detection first */
 	int r = rtlsdr_set_center_freq(c->dev, (uint32_t)((int64_t)freq + lo_off));
+	if (opt_nofltext) rtlsdr_tuner_reg(c->dev, 0x1e, 0x00, 0x60);   /* filter extension off */
 	rtlsdr_set_i2c_repeater(c->dev, 0);
 	demod_set_frontend(c, bw, lo_off);
 	if (c->tun.valid) tun_apply_locked(c);   /* tuning resets image rejection etc. */
