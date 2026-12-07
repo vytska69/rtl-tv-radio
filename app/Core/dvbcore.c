@@ -40,6 +40,10 @@ static int env_flag(const char *name)
 	return v && (v[0] == '1' || v[0] == 'y' || v[0] == 'Y');
 }
 static int opt_nofltext = 0;
+/* RTLTV_LINUXFILT=1  IF filter calibrated like the Linux DVB-T driver (68.5 MHz for 8 MHz, 63 MHz for 7 MHz,
+                     filt_gain 0x10) instead of librtlsdr's 6 MHz table (56 MHz, filt_gain 0x30) */
+static int opt_linuxfilt = 0;
+int rtlsdr_dvbt_filter(rtlsdr_dev_t *dev, int bw_hz);
 
 uint16_t rtlsdr_demod_read_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t addr, uint8_t len);
 int rtlsdr_demod_write_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t addr, uint16_t val, uint8_t len);
@@ -1061,6 +1065,8 @@ dvb_ctx *dvb_open(int index, int gain, int bias, char *err, size_t errlen)
 
 	if (bias) rtlsdr_set_bias_tee(c->dev, 1);
 	opt_nofltext = env_flag("RTLTV_NOFLTEXT");
+	opt_linuxfilt = env_flag("RTLTV_LINUXFILT");
+	fprintf(stderr, "rtltv: Linux DVB-T IF filter %s\n", opt_linuxfilt ? "on" : "off");
 	if (env_flag("RTLTV_NODITHER")) rtlsdr_set_dithering(c->dev, 0);
 	fprintf(stderr, "rtltv: PLL dither %s, filter extension %s\n",
 		env_flag("RTLTV_NODITHER") ? "off" : "on", opt_nofltext ? "off" : "on");
@@ -1068,6 +1074,7 @@ dvb_ctx *dvb_open(int index, int gain, int bias, char *err, size_t errlen)
 	apply_gain(c, gain);
 	demod_init(c);
 	rtlsdr_set_tuner_bandwidth(c->dev, 8000000);
+	if (opt_linuxfilt) rtlsdr_dvbt_filter(c->dev, 8000000);
 	c->cur_bw = 8000000;
 	c->def0a = rtlsdr_tuner_reg(c->dev, 0x0a, -1, 0);
 	rtlsdr_reset_buffer(c->dev);
@@ -1172,6 +1179,10 @@ int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int 
 	pthread_mutex_lock(&c->usb_lk);
 	if (bw != c->cur_bw) {
 		rtlsdr_set_tuner_bandwidth(c->dev, bw);
+		if (opt_linuxfilt) {
+			rtlsdr_dvbt_filter(c->dev, (int)bw);
+			c->def0a = rtlsdr_tuner_reg(c->dev, 0x0a, -1, 0);
+		}
 		c->cur_bw = bw;
 	}
 	dwr(c, 0x15f, (uint8_t)(drd(c, 0x15f) & ~1));   /* automatic mode detection first */

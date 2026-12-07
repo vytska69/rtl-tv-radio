@@ -1461,6 +1461,55 @@ int r82xx_set_dither(struct r82xx_priv *priv, int dither)
 	return 0;
 }
 
+/*
+ * rtltv: IF filter set-up exactly like the Linux r820t driver for DVB-T
+ * (r820t_set_tv_standard, delsys DVB-T): librtlsdr always calibrates the
+ * filter with the 6 MHz table (filt_cal_lo 56 MHz) and filt_gain 0x30;
+ * Linux uses 63 MHz for 7 MHz and 68.5 MHz for 8 MHz channels, filt_gain 0x10.
+ * The PLL is moved for the calibration: retune afterwards.
+ */
+int r82xx_dvbt_filter(struct r82xx_priv *priv, int bw_hz)
+{
+	int rc, i;
+	uint8_t data[5];
+	uint32_t filt_cal_lo = bw_hz > 7000000 ? 68500 : (bw_hz > 6000000 ? 63000 : 56000);
+	uint8_t hp_cor = bw_hz > 7000000 ? 0x0b : (bw_hz > 6000000 ? 0x2a : 0x6b);
+	uint8_t code = 0;
+
+	for (i = 0; i < 2; i++) {
+		rc = r82xx_write_reg_mask(priv, 0x0b, hp_cor, 0x60);
+		if (rc < 0) return rc;
+		rc = r82xx_write_reg_mask(priv, 0x0f, 0x04, 0x04);	/* cali clk on */
+		if (rc < 0) return rc;
+		rc = r82xx_write_reg_mask(priv, 0x10, 0x00, 0x03);	/* xtal cap 0 pF for PLL */
+		if (rc < 0) return rc;
+		rc = r82xx_set_pll(priv, filt_cal_lo * 1000);
+		if (rc < 0 || !priv->has_lock) return rc < 0 ? rc : -1;
+		rc = r82xx_write_reg_mask(priv, 0x0b, 0x10, 0x10);	/* start trigger */
+		if (rc < 0) return rc;
+		rc = r82xx_write_reg_mask(priv, 0x0b, 0x00, 0x10);	/* stop trigger */
+		if (rc < 0) return rc;
+		rc = r82xx_write_reg_mask(priv, 0x0f, 0x00, 0x04);	/* cali clk off */
+		if (rc < 0) return rc;
+		rc = r82xx_read(priv, 0x00, data, sizeof(data));
+		if (rc < 0) return rc;
+		code = data[4] & 0x0f;
+		if (code && code != 0x0f) break;
+	}
+	if (code == 0x0f) code = 0;
+	priv->fil_cal_code = code;
+
+	rc = r82xx_write_reg_mask(priv, 0x0a, 0x10 | code, 0x1f);	/* filt_q low | cal code */
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg_mask(priv, 0x0b, hp_cor, 0xef);
+	if (rc < 0) return rc;
+	rc = r82xx_write_reg_mask(priv, 0x06, 0x10, 0x30);		/* filt_gain as Linux DVB-T */
+	if (rc < 0) return rc;
+	fprintf(stderr, "r82xx: DVB-T filter calibrated at %u kHz for %d MHz, code %u\n",
+		filt_cal_lo, bw_hz / 1000000, code);
+	return code;
+}
+
 int r82xx_init(struct r82xx_priv *priv)
 {
 	int rc;

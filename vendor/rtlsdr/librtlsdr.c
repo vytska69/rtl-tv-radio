@@ -1085,6 +1085,18 @@ int rtlsdr_tuner_reg(rtlsdr_dev_t *dev, int reg, int val, int mask)
 	return r;
 }
 
+int r82xx_dvbt_filter(struct r82xx_priv *priv, int bw_hz);
+/* rtltv: Linux-style DVB-T IF filter calibration for the given channel bandwidth; retune afterwards */
+int rtlsdr_dvbt_filter(rtlsdr_dev_t *dev, int bw_hz)
+{
+	int r;
+	if (!dev || (dev->tuner_type != RTLSDR_TUNER_R820T && dev->tuner_type != RTLSDR_TUNER_R828D)) return -1;
+	rtlsdr_set_i2c_repeater(dev, 1);
+	r = r82xx_dvbt_filter(&dev->r82xx_p, bw_hz);
+	rtlsdr_set_i2c_repeater(dev, 0);
+	return r;
+}
+
 int rtlsdr_set_lna_mix(rtlsdr_dev_t *dev, int lna, int mix)
 {
 	int r;
