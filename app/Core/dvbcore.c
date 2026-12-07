@@ -33,15 +33,15 @@ extern int r82xx_vga_pin_mode;
 extern int r82xx_imr_cal;
 
 /* imr-agc-fix branch: A/B switches, read once at dvb_open.
-   RTLTV_IMR=0 disables the tuner image rejection calibration (default on).
-   RTLTV_PIN=0 keeps the old fixed IF VGA in auto gain mode (default: VGA follows the RTL2832 IF AGC, like Linux). */
+   RTLTV_IMR=1 enables the tuner image rejection calibration (default off: on the V4 the R828D detector read back a constant value, calibration was meaningless).
+   RTLTV_PIN=1 lets the RTL2832 IF AGC drive the IF VGA in auto gain (default off: on the V4 no lock at 474 and 570 MHz with it). */
 static int env_on(const char *name, int def)
 {
 	const char *v = getenv(name);
 	if (!v || !*v) return def;
 	return !(v[0] == '0' || v[0] == 'n' || v[0] == 'N' || v[0] == 'f' || v[0] == 'F');
 }
-static int pin_enabled = 1;
+static int pin_enabled = 0;
 
 uint16_t rtlsdr_demod_read_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t addr, uint8_t len);
 int rtlsdr_demod_write_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t addr, uint16_t val, uint8_t len);
@@ -1040,8 +1040,8 @@ dvb_ctx *dvb_open(int index, int gain, int bias, char *err, size_t errlen)
 	}
 	dvb_ctx *c = calloc(1, sizeof *c);
 	if (!c) return NULL;
-	r82xx_imr_cal = env_on("RTLTV_IMR", 1);      /* runs inside rtlsdr_open -> r82xx_init */
-	pin_enabled = env_on("RTLTV_PIN", 1);
+	r82xx_imr_cal = env_on("RTLTV_IMR", 0);      /* runs inside rtlsdr_open -> r82xx_init */
+	pin_enabled = env_on("RTLTV_PIN", 0);
 	fprintf(stderr, "rtltv: IMR calibration %s, IF VGA pin mode (auto gain) %s\n",
 		r82xx_imr_cal ? "on" : "off", pin_enabled ? "on" : "off");
 	if (rtlsdr_open(&c->dev, (uint32_t)index) < 0) {
