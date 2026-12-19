@@ -14,4 +14,4 @@ build() {   # scheme, product name, ipa name
 }
 build RTLTVRemote "RTL TV" RTL-TV-1.1.1-iOS-unsigned.ipa
 build RTLRadioRemote "RTL Radio" RTL-Radio-1.0-iOS-unsigned.ipa
-build USBProbe "USB Test" RTL-USB-Test-1.0-iOS-unsigned.ipa
+build USBProbe "USB Test" RTL-USB-Test-1.1-iOS-unsigned.ipa
