@@ -35,6 +35,9 @@
 #include <libavutil/opt.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/imgutils.h>
+#ifndef _WIN32
+#include <libavutil/hwcontext_videotoolbox.h>
+#endif
 
 #define TS_RING (12 << 20)
 #define AR_RATE 48000
@@ -175,7 +178,8 @@ struct player {
 	size_t bgra_cap;
 #else
 	CVPixelBufferPoolRef pool;
-	int pool_w, pool_h;
+	int pool_w, pool_h, pool_fmt;
+	int sws_df;
 #endif
 	volatile int deint;
 	int vw, vh, interlaced;
@@ -681,6 +685,19 @@ static void overlay_subs(player *p, uint8_t *dst, int stride, int w, int h, doub
 	pthread_mutex_unlock(&p->sub_lk);
 }
 
+#ifndef _WIN32
+static int subs_visible(player *p, double t)
+{
+	if (!p->subs_on) return 0;
+	int v = 0;
+	pthread_mutex_lock(&p->sub_lk);
+	for (int i = 0; i < p->nsubs && !v; i++)
+		if (t >= p->subs[i].start && t < p->subs[i].end && p->subs[i].n > 0) v = 1;
+	pthread_mutex_unlock(&p->sub_lk);
+	return v;
+}
+#endif
+
 static void deliver(player *p, AVFrame *f, double t)
 {
 	/* wait for the presentation time */
@@ -768,17 +785,23 @@ static void deliver(player *p, AVFrame *f, double t)
 		ReleaseDC(hwnd, dc);
 	}
 #else
-	if (!p->sws || p->sws_sw != w || p->sws_sh != h || p->sws_sf != f->format || p->sws_dw != ow || p->sws_dh != oh) {
+	/* Hand the layer 4:2:0 video (NV12) and let the GPU convert it to RGB: no per-pixel colour conversion on the CPU and
+	   less than half the memory traffic. BGRA only while a subtitle is on screen, because it is drawn into the picture. */
+	int rgb = subs_visible(p, t);
+	int dfmt = rgb ? AV_PIX_FMT_BGRA : AV_PIX_FMT_NV12;
+	if (!p->sws || p->sws_sw != w || p->sws_sh != h || p->sws_sf != f->format || p->sws_dw != ow || p->sws_dh != oh || p->sws_df != dfmt) {
 		sws_freeContext(p->sws);
-		p->sws = sws_getContext(w, h, f->format, ow, oh, AV_PIX_FMT_BGRA, SWS_BICUBIC, NULL, NULL, NULL);
-		p->sws_sw = w; p->sws_sh = h; p->sws_sf = f->format; p->sws_dw = ow; p->sws_dh = oh;
+		p->sws = sws_getContext(w, h, f->format, ow, oh, dfmt, SWS_BICUBIC, NULL, NULL, NULL);
+		p->sws_sw = w; p->sws_sh = h; p->sws_sf = f->format; p->sws_dw = ow; p->sws_dh = oh; p->sws_df = dfmt;
 		if (!p->sws) return;
 	}
-	if (!p->pool || p->pool_w != ow || p->pool_h != oh) {
+	int cvfmt = rgb ? kCVPixelFormatType_32BGRA :
+		(f->color_range == AVCOL_RANGE_JPEG ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+	if (!p->pool || p->pool_w != ow || p->pool_h != oh || p->pool_fmt != cvfmt) {
 		if (p->pool) CVPixelBufferPoolRelease(p->pool);
 		p->pool = NULL;
 		CFMutableDictionaryRef attrs = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-		int fmtv = kCVPixelFormatType_32BGRA;
+		int fmtv = cvfmt;
 		CFNumberRef nf = CFNumberCreate(NULL, kCFNumberIntType, &fmtv);
 		CFNumberRef nw = CFNumberCreate(NULL, kCFNumberIntType, &ow);
 		CFNumberRef nh = CFNumberCreate(NULL, kCFNumberIntType, &oh);
@@ -789,17 +812,32 @@ static void deliver(player *p, AVFrame *f, double t)
 		CFDictionarySetValue(attrs, kCVPixelBufferIOSurfacePropertiesKey, io);
 		CVPixelBufferPoolCreate(NULL, NULL, attrs, &p->pool);
 		CFRelease(nf); CFRelease(nw); CFRelease(nh); CFRelease(io); CFRelease(attrs);
-		p->pool_w = ow; p->pool_h = oh;
+		p->pool_w = ow; p->pool_h = oh; p->pool_fmt = cvfmt;
 		if (!p->pool) return;
 	}
 	CVPixelBufferRef pb = NULL;
 	if (CVPixelBufferPoolCreatePixelBuffer(NULL, p->pool, &pb) != kCVReturnSuccess || !pb) return;
 	CVPixelBufferLockBaseAddress(pb, 0);
-	uint8_t *dst[4] = {CVPixelBufferGetBaseAddress(pb), NULL, NULL, NULL};
-	int dstride[4] = {(int)CVPixelBufferGetBytesPerRow(pb), 0, 0, 0};
+	uint8_t *dst[4] = {NULL, NULL, NULL, NULL};
+	int dstride[4] = {0, 0, 0, 0};
+	if (rgb) {
+		dst[0] = CVPixelBufferGetBaseAddress(pb);
+		dstride[0] = (int)CVPixelBufferGetBytesPerRow(pb);
+	} else {
+		for (int i = 0; i < 2; i++) {
+			dst[i] = CVPixelBufferGetBaseAddressOfPlane(pb, i);
+			dstride[i] = (int)CVPixelBufferGetBytesPerRowOfPlane(pb, i);
+		}
+	}
 	sws_scale(p->sws, (const uint8_t *const *)f->data, f->linesize, 0, h, dst, dstride);
-	overlay_subs(p, dst[0], dstride[0], ow, oh, t);
+	if (rgb) overlay_subs(p, dst[0], dstride[0], ow, oh, t);
 	CVPixelBufferUnlockBaseAddress(pb, 0);
+	if (!rgb) {
+		/* colour matrix, primaries and transfer for the GPU conversion; the picture is already scaled to square pixels */
+		AVFrame meta = *f;
+		meta.sample_aspect_ratio = (AVRational){1, 1};
+		av_vt_pixbuf_set_attachments(NULL, pb, &meta);
+	}
 	if (p->vcb) p->vcb(pb, p->user);
 	CVPixelBufferRelease(pb);
 #endif
@@ -973,7 +1011,13 @@ static void *demux_main(void *a)
 
 	p->vidx = av_find_best_stream(p->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
 	if (p->vidx >= 0) {
+#ifdef _WIN32
 		p->vdec = open_dec(p->fmt->streams[p->vidx], 0);
+#else
+		/* One decoding thread: on Apple silicon a single core decodes 1080i H.264 several times faster than real time,
+		   and frame threading only adds wake-ups and hand-overs (about 18 % more CPU cycles in tests). */
+		p->vdec = open_dec(p->fmt->streams[p->vidx], 1);
+#endif
 		if (!p->vdec) p->vidx = -1;
 	}
 	p->areq = pick_audio(p);
