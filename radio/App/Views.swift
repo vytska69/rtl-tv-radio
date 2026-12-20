@@ -1,52 +1,94 @@
 import SwiftUI
 import AppKit
 
-enum Section: String, CaseIterable, Identifiable {
-    case listen, allband, fm, am, spectrum, memories
+/// Pages of the app. Raw values are stored (AppStorage "section"); old values keep working.
+enum Page: String, CaseIterable, Identifiable {
+    case listen, bands, memories
+    case adsb, ais, pocsag, acars, aprs, ism, tetra, meteor
+    case fm, am, allband, spectrum
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .listen: return tr("Listen")
-        case .allband: return tr("All-band scan")
+        case .listen: return tr("Receiver")
+        case .bands: return tr("Bands")
+        case .memories: return tr("Memories")
+        case .adsb: return tr("Aircraft (ADS-B)")
+        case .ais: return tr("Ships (AIS)")
+        case .pocsag: return tr("Pagers (POCSAG, FLEX)")
+        case .acars: return tr("Aircraft messages (ACARS)")
+        case .aprs: return tr("APRS")
+        case .ism: return tr("Sensors and remotes (433 MHz)")
+        case .tetra: return tr("TETRA networks")
+        case .meteor: return tr("Weather satellite (Meteor)")
         case .fm: return tr("FM stations")
         case .am: return tr("AM stations")
+        case .allband: return tr("All-band scan")
         case .spectrum: return tr("Spectrum scan")
-        case .memories: return tr("Memories")
         }
     }
     var icon: String {
         switch self {
         case .listen: return "dial.medium"
-        case .allband: return "list.bullet.rectangle"
+        case .bands: return "square.stack.3d.up"
+        case .memories: return "star"
+        case .adsb: return "airplane"
+        case .ais: return "ferry"
+        case .pocsag: return "message"
+        case .acars: return "text.bubble"
+        case .aprs: return "location"
+        case .ism: return "thermometer.medium"
+        case .tetra: return "antenna.radiowaves.left.and.right.circle"
+        case .meteor: return "globe.europe.africa"
         case .fm: return "radio"
         case .am: return "antenna.radiowaves.left.and.right"
+        case .allband: return "list.bullet.rectangle"
         case .spectrum: return "waveform.path.ecg"
-        case .memories: return "star"
         }
     }
+    /// The decoder this page runs, if any.
+    var decoder: Mode? {
+        switch self {
+        case .adsb: return .adsb
+        case .ais: return .ais
+        case .pocsag: return .pocsag
+        case .acars: return .acars
+        case .aprs: return .aprs
+        case .ism: return .ism
+        case .tetra: return .tetra
+        case .meteor: return .lrpt
+        default: return nil
+        }
+    }
+    static let receiver: [Page] = [.listen, .bands, .memories]
+    static let decoders: [Page] = [.adsb, .ais, .pocsag, .acars, .aprs, .ism, .tetra, .meteor]
+    static let scanning: [Page] = [.fm, .am, .allband, .spectrum]
 }
 
 struct ContentView: View {
     @EnvironmentObject var r: RadioEngine
-    @AppStorage("section") private var section: Section = .listen
+    @AppStorage("section") private var section: Page = .listen
 
     var body: some View {
         NavigationSplitView {
-            List(Section.allCases, selection: Binding(get: { section }, set: { if let s = $0 { section = s } })) { s in
-                Label(s.label, systemImage: s.icon).tag(s)
+            List(selection: Binding(get: { section }, set: { if let s = $0 { section = s } })) {
+                Section(tr("Receiver")) { ForEach(Page.receiver) { row($0) } }
+                Section(tr("Decoders")) { ForEach(Page.decoders) { row($0) } }
+                Section(tr("Scanning")) { ForEach(Page.scanning) { row($0) } }
             }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190)
+            .navigationSplitViewColumnWidth(min: 200, ideal: 230)
         } detail: {
             VStack(spacing: 0) {
                 if r.deviceState != .ready { deviceMessage }
                 else {
                     switch section {
                     case .listen: ListenView()
+                    case .bands: BandsView(section: $section)
+                    case .memories: MemoriesView(section: $section)
+                    case .adsb, .ais, .pocsag, .acars, .aprs, .ism, .tetra, .meteor: DecoderPage(page: section)
                     case .allband: AllBandView(section: $section)
                     case .fm: FMView(section: $section)
                     case .am: AMView(section: $section)
                     case .spectrum: SpectrumScanView(section: $section)
-                    case .memories: MemoriesView(section: $section)
                     }
                 }
                 HStack {
@@ -67,6 +109,19 @@ struct ContentView: View {
             }
         }
         .navigationTitle(tr("RTL Radio"))
+        .onAppear { syncDecoder(section) }
+        .onChange(of: section) { _, p in syncDecoder(p) }
+        .onChange(of: r.deviceState) { _, st in if st == .ready { syncDecoder(section) } }
+    }
+
+    private func row(_ p: Page) -> some View {
+        Label(p.label, systemImage: p.icon).tag(p)
+    }
+
+    /// Decoder pages run their decoder; every other page listens (back to the previous station).
+    private func syncDecoder(_ p: Page) {
+        if let m = p.decoder { r.enterDecoder(m) }
+        else if r.mode.isDecoder && p != .memories { r.leaveDecoder() }
     }
 
     @ViewBuilder var deviceMessage: some View {
@@ -167,7 +222,7 @@ struct ListenView: View {
                     }
                     .pickerStyle(.menu).fixedSize()
                     Picker(tr("Mode"), selection: Binding(get: { r.mode }, set: { r.setMode($0) })) {
-                        ForEach(Mode.allCases) { Text($0.label).tag($0) }
+                        ForEach(Mode.allCases.filter { !$0.isDecoder }) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.menu).fixedSize()
                     Picker(tr("Bandwidth"), selection: Binding(get: { r.bandwidth }, set: { r.setBandwidth($0) })) {
@@ -195,15 +250,17 @@ struct ListenView: View {
                 }
                 DSPPanel()
                 if r.freq < 500_000 {
-                    Label(tr("Below 500 kHz the RTL-SDR Blog V4 is almost deaf (its HF input starts at 500 kHz). Long wave needs another receiver."), systemImage: "exclamationmark.triangle")
+                    Label(tr("Below 500 kHz the RTL-SDR Blog V4 is less sensitive (its HF input is specified from 500 kHz). Strong long-wave stations need a long wire antenna, 10 m or more, outdoors if possible."), systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
                 if r.mode == .wfm { RDSPanel(live: r.live) }
-                LiveSpectrum(live: r.live)
-                    .frame(height: 170)
-                    .onAppear { r.live.spectrumVisible = true }
-                    .onDisappear { r.live.spectrumVisible = false }
-                Text(tr("Range of this receiver: 0.5–1766 MHz (below 0.5 MHz reduced sensitivity)."))
+                if !r.mode.isDecoder {
+                    LiveSpectrum(live: r.live)
+                        .frame(height: 170)
+                        .onAppear { r.live.spectrumVisible = true }
+                        .onDisappear { r.live.spectrumVisible = false }
+                }
+                Text(tr("Range of this receiver: 0.1–1766 MHz (below 0.5 MHz reduced sensitivity)."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding()
@@ -281,7 +338,20 @@ struct DSPPanel: View {
                     }
                     .fixedSize()
                     Toggle(tr("Noise blanker"), isOn: $r.noiseBlanker)
-                    if r.mode == .am { Toggle(tr("Synchronous AM"), isOn: $r.syncAM) }
+                    if r.mode != .nfm {
+                        Toggle(tr("Whistle filter (auto notch)"), isOn: $r.autoNotch)
+                            .help(tr("Removes steady tones such as heterodyne whistles. Speech passes."))
+                    }
+                    if r.mode == .am {
+                        Toggle(tr("Synchronous AM"), isOn: $r.syncAM)
+                        if r.syncAM {
+                            Picker(tr("Sideband"), selection: $r.amSideband) {
+                                Text(tr("Both")).tag(0); Text(tr("Upper")).tag(1); Text(tr("Lower")).tag(2)
+                            }
+                            .fixedSize()
+                            .help(tr("If a whistle or a neighbouring station is on one side, listen to the other sideband."))
+                        }
+                    }
                 }
             }
         }
@@ -323,6 +393,141 @@ struct RDSPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Live output of a digital decoder: aircraft (ADS-B), ships (AIS) or a pager message log (POCSAG).
+struct DecodePanel: View {
+    @EnvironmentObject var r: RadioEngine
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch r.mode {
+            case .adsb: aircraftView
+            case .ais: shipsView
+            case .pocsag, .acars, .aprs, .tetra: messagesView
+            case .lrpt: satelliteView; messagesView
+            case .ism: sensorsView; messagesView
+            default: EmptyView()
+            }
+        }
+    }
+
+    private var aircraftView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(tr("Aircraft (ADS-B, 1090 MHz)")).font(.headline)
+            if r.aircraft.isEmpty {
+                Text(tr("Listening… aircraft appear as they transmit. A 1090 MHz antenna with a clear view of the sky helps a lot."))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("\(r.aircraft.count) " + tr("aircraft")).foregroundStyle(.secondary)
+                Table(r.aircraft) {
+                    TableColumn(tr("Flight")) { Text($0.flight.isEmpty ? $0.hex : $0.flight).bold() }.width(90)
+                    TableColumn(tr("ICAO")) { Text($0.hex).monospaced() }.width(70)
+                    TableColumn(tr("Altitude")) { Text($0.altitude > 0 ? "\($0.altitude) ft" : "–").monospacedDigit() }.width(80)
+                    TableColumn(tr("Speed")) { Text($0.speed > 0 ? "\($0.speed) kt" : "–").monospacedDigit() }.width(70)
+                    TableColumn(tr("Track")) { Text($0.speed > 0 ? "\($0.track)°" : "–").monospacedDigit() }.width(60)
+                    TableColumn(tr("Position")) { Text($0.hasPos ? String(format: "%.3f, %.3f", $0.lat, $0.lon) : "–").monospacedDigit() }
+                }
+                .frame(minHeight: 220)
+            }
+        }
+    }
+
+    private var shipsView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(tr("Ships (AIS, 162 MHz)")).font(.headline)
+            if r.ships.isEmpty {
+                Text(tr("Listening… ships appear as they transmit. Needs a VHF marine antenna and line of sight to the water."))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("\(r.ships.count) " + tr("ships")).foregroundStyle(.secondary)
+                Table(r.ships) {
+                    TableColumn(tr("Name")) { Text($0.name.isEmpty ? "—" : $0.name).bold() }.width(120)
+                    TableColumn("MMSI") { Text(String($0.mmsi)).monospacedDigit() }.width(100)
+                    TableColumn(tr("Speed")) { Text($0.speed >= 0 ? String(format: "%.1f kn", $0.speed) : "–").monospacedDigit() }.width(70)
+                    TableColumn(tr("Course")) { Text($0.course >= 0 ? String(format: "%.0f°", $0.course) : "–").monospacedDigit() }.width(60)
+                    TableColumn(tr("Position")) { Text($0.hasPos ? String(format: "%.4f, %.4f", $0.lat, $0.lon) : "–").monospacedDigit() }
+                }
+                .frame(minHeight: 220)
+            }
+        }
+    }
+
+    private var sensorsView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(tr("Sensors (433/868 MHz)")).font(.headline)
+            if r.sensors.isEmpty {
+                Text(tr("No thermometers heard yet. Most send every 30–60 seconds.")).foregroundStyle(.secondary)
+            } else {
+                Table(r.sensors) {
+                    TableColumn(tr("Device")) { Text($0.name).bold() }.width(140)
+                    TableColumn(tr("Temperature")) { Text($0.temp.map { String(format: "%.1f °C", $0) } ?? "–").monospacedDigit() }.width(100)
+                    TableColumn(tr("Humidity")) { Text($0.humidity.map { "\($0) %" } ?? "–").monospacedDigit() }.width(80)
+                    TableColumn(tr("Last heard")) { Text($0.updated, style: .time) }
+                }
+                .frame(minHeight: 140)
+            }
+        }
+    }
+
+    private var logTitle: String {
+        switch r.mode {
+        case .ism: return tr("Devices heard (ISM)")
+        case .acars: return tr("Aircraft messages (ACARS)")
+        case .aprs: return tr("Packet radio (APRS)")
+        case .tetra: return tr("TETRA base stations")
+        case .lrpt: return tr("Satellite signal")
+        default: return tr("Pager messages (POCSAG, FLEX)")
+        }
+    }
+
+    private var logHint: String {
+        switch r.mode {
+        case .acars: return tr("Europe: 131.525 and 131.725 MHz. Messages appear newest first.")
+        case .aprs: return tr("Europe: 144.800 MHz. Stations, positions and messages appear newest first.")
+        case .ism: return tr("433.92 MHz: remotes, door and motion sensors, thermometers. Unknown devices are shown with their raw code and timing. 868 MHz devices: tune to 868.3 MHz.")
+        case .lrpt: return tr("Status of the satellite signal, updated every 30 seconds while the satellite is above the horizon.")
+        case .tetra: return tr("Tune to a TETRA carrier (380 to 400 MHz in Europe). Network codes, location area and services are shown when a base station is heard.")
+        default: return tr("Tune to a known pager channel (varies by country). Messages appear newest first.")
+        }
+    }
+
+    private var satelliteView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(tr("Pictures")).font(.headline)
+            if r.satImages.isEmpty {
+                Text(tr("No picture yet. Meteor-M passes over a few times a day; a pass lasts about 12 minutes. An antenna for 137 MHz (V-dipole or QFH) outdoors works best.")).foregroundStyle(.secondary)
+            } else {
+                ForEach(r.satImages) { im in
+                    HStack {
+                        Text("\(im.name): " + String(format: tr("%d lines"), im.rows / 8))
+                        Spacer()
+                        if let u = im.url {
+                            Button(tr("Open")) { NSWorkspace.shared.open(u) }
+                            Button(tr("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                Button(tr("Save pictures now")) { r.saveSatelliteNow() }
+            }
+        }
+    }
+
+    private var messagesView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(logTitle).font(.headline)
+            Text(logHint).font(.caption).foregroundStyle(.secondary)
+            if r.messages.isEmpty {
+                Text(tr("Listening…")).foregroundStyle(.secondary)
+            } else {
+                Table(r.messages) {
+                    TableColumn(r.mode == .pocsag ? tr("Address") : tr("From")) { Text($0.tag).monospaced() }.width(100)
+                    TableColumn(tr("Message")) { Text($0.text) }
+                }
+                .frame(minHeight: 240)
+            }
+        }
     }
 }
 
@@ -389,7 +594,7 @@ struct LiveSpectrum: View {
 
 struct FMView: View {
     @EnvironmentObject var r: RadioEngine
-    @Binding var section: Section
+    @Binding var section: Page
     @State private var selection: UInt32?
 
     var body: some View {
@@ -429,7 +634,7 @@ struct FMView: View {
 
 struct AMView: View {
     @EnvironmentObject var r: RadioEngine
-    @Binding var section: Section
+    @Binding var section: Page
     @AppStorage("amBand") private var bandID = "mw"
     @State private var selection: UInt32?
 
@@ -468,7 +673,7 @@ struct AMView: View {
 
 struct SpectrumScanView: View {
     @EnvironmentObject var r: RadioEngine
-    @Binding var section: Section
+    @Binding var section: Page
     @AppStorage("scanFrom") private var from = 24.0
     @AppStorage("scanTo") private var to = 1766.0
     @AppStorage("scanThreshold") private var threshold = 12.0
@@ -609,7 +814,7 @@ struct SweepPlot: View {
 
 struct MemoriesView: View {
     @EnvironmentObject var r: RadioEngine
-    @Binding var section: Section
+    @Binding var section: Page
     @State private var selection: UUID?
     @State private var renaming: Memory?
     @State private var newName = ""
@@ -725,7 +930,7 @@ struct SettingsView: View {
 
 struct AllBandView: View {
     @EnvironmentObject var r: RadioEngine
-    @Binding var section: Section
+    @Binding var section: Page
     @AppStorage("abHF") private var hf = true
     @AppStorage("abVHF") private var vhfuhf = true
     @AppStorage("abRDS") private var rds = true

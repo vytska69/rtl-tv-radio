@@ -24,15 +24,27 @@ struct RadioApp: App {
 
 struct RadioCommands: Commands {
     @ObservedObject var r: RadioEngine
+    @AppStorage("section") private var section = Page.listen.rawValue
     var body: some Commands {
+        CommandMenu(tr("Decoders")) {
+            ForEach(Array(Page.decoders.enumerated()), id: \.1) { i, p in
+                Button(p.label) { section = p.rawValue }
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
+            }
+            Divider()
+            Button(tr("Receiver")) { section = Page.listen.rawValue }.keyboardShortcut("0", modifiers: [.command, .option])
+            Button(tr("Bands")) { section = Page.bands.rawValue }.keyboardShortcut("b", modifiers: [.command, .option])
+        }
         CommandMenu(tr("Tuning")) {
             Button(tr("Step up")) { r.stepBy(1) }.keyboardShortcut(.rightArrow, modifiers: .command)
             Button(tr("Step down")) { r.stepBy(-1) }.keyboardShortcut(.leftArrow, modifiers: .command)
             Button(tr("Seek up")) { r.seek(1) }.keyboardShortcut(.rightArrow, modifiers: [.command, .option])
             Button(tr("Seek down")) { r.seek(-1) }.keyboardShortcut(.leftArrow, modifiers: [.command, .option])
             Divider()
-            ForEach(Mode.allCases) { m in
-                Button(m.label) { r.setMode(m) }.keyboardShortcut(KeyEquivalent(Character("\(m.rawValue + 1)")), modifiers: .command)
+            // listening modes only (⌘1…⌘6); decoders have their own pages and menu
+            ForEach(Mode.allCases.filter { !$0.isDecoder }) { m in
+                Button(m.label) { section = Page.listen.rawValue; r.setMode(m) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(m.rawValue + 1)")), modifiers: .command)
             }
             Divider()
             Button(tr("Announce status")) { r.say(r.statusText()) }.keyboardShortcut("i", modifiers: .command)

@@ -90,3 +90,9 @@ Command line tool: `make` in the repository root. Experiments and measurements: 
 GPL-2.0-or-later. Includes librtlsdr (GPL-2.0+, RTL-SDR Blog fork), register values from the Linux kernel drivers (GPL-2.0+),
 FFmpeg (LGPL/GPL), libusb (LGPL-2.1), LibVLC (LGPL-2.1, Android), UsbDk (Apache-2.0, Windows), libwdi wdi-simple (LGPL-3.0,
 Windows WinUSB installer), RDS character table from redsea (MIT).
+RTL Radio decoders include device decoders from rtl_433 (GPL-2.0-or-later, `vendor/rtl_433`).
+
+TETRA speech output (optional, off by default): clear TETRA calls can be turned into audio with the
+OpenACELP codec, which is GPL-3.0-or-later and therefore not included here. To build with it, put OpenACELP
+in `vendor/openacelp`, add `../vendor/openacelp/src` to the sources and `../vendor/openacelp/include` to the
+header paths in `radio/project.yml`, and define `TETRA_VOICE`. An app built that way is distributed under GPL-3.0.

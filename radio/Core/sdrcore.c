@@ -8,6 +8,9 @@
  */
 #include "sdrcore.h"
 #include "rdstables.h"
+#include "adsb.h"
+#include "digital.h"
+#include "lrpt.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -392,6 +395,13 @@ struct sdr_ctx {
 	/* DSP extras */
 	int nr_level;            /* 0 off .. 3 high */
 	int nb_on, sam_on, adaptive_fm;
+	/* AM extras: auto notch (NLMS line enhancer), SAM lock detector + sideband select */
+	int anf_on, am_sb;                 /* am_sb: 0 both, 1 upper, 2 lower (SAM only) */
+	float anf_w[256], anf_h[512];
+	int anf_pos;
+	double sam_lock;
+	float hil_q[2 * 255], hil_i[2 * 255];   /* phasing sideband selector (Hilbert on Q, delayed I) */
+	int hil_pos;
 	int fm_bw_req;           /* 0 = auto */
 	int fm_bw_cur;
 	int bw_settle;           /* spectrum updates to wait after tuning before adapting */
@@ -412,6 +422,14 @@ struct sdr_ctx {
 	/* noise reduction STFT */
 	float nr_in[512], nr_out[1024], nr_noise[257], nr_psd[257], nr_gain[257];
 	int nr_pos, nr_init;
+
+	/* digital decoders */
+	int dev_fs;              /* device sample rate currently applied (FS for analog modes) */
+	struct adsb *adsb;
+	struct digital *dig;
+	sdr_item itemq[256];
+	int iq_rd, iq_wr, iq_fill;
+	pthread_mutex_t iq_lk;
 
 	/* spectrum */
 	cf specbuf[SPEC_N];
@@ -440,9 +458,35 @@ struct sdr_ctx {
 	volatile int tap_fd;
 	int16_t tap_buf[960 * 2];
 	int tap_n, tap_off;
+	float tetra_prev, tetra_phase;   /* TETRA voice 8k -> 48k resampler state */
 };
 
 static float lut[256];
+
+/* ---------------- decoded-item queue (digital decoders) ---------------- */
+
+#define ITEMQ_N 256
+
+static void item_push(sdr_ctx *c, const sdr_item *it)
+{
+	pthread_mutex_lock(&c->iq_lk);
+	c->itemq[c->iq_wr] = *it;
+	c->iq_wr = (c->iq_wr + 1) % ITEMQ_N;
+	if (c->iq_fill < ITEMQ_N) c->iq_fill++;
+	else c->iq_rd = (c->iq_rd + 1) % ITEMQ_N;   /* queue full: drop the oldest */
+	pthread_mutex_unlock(&c->iq_lk);
+}
+
+static void adsb_emit_cb(void *user, const sdr_item *it) { item_push((sdr_ctx *)user, it); }
+
+/* device sample rate a mode needs */
+static int mode_fs(int mode) { return mode == SDR_ADSB ? ADSB_FS : FS; }
+
+/* narrowband digital decoders that consume the 240 kHz stage-2 stream */
+static int mode_is_narrow_digital(int mode)
+{
+	return mode == SDR_AIS || mode == SDR_POCSAG || mode == SDR_ACARS || mode == SDR_APRS || mode == SDR_ISM || mode == SDR_TETRA || mode == SDR_LRPT;
+}
 
 static void audio_push(sdr_ctx *c, float l, float r)
 {
@@ -478,6 +522,24 @@ static void audio_push(sdr_ctx *c, float l, float r)
 		s[1] = (short)fmaxf(-32767, fminf(32767, r * g * 32767));
 		fwrite(s, 2, 2, c->wav);
 		c->wav_bytes += 4;
+	}
+}
+
+/* TETRA TCH/S decoded voice (mono int16 @ rate, typically 8 kHz) -> resample to AR and play */
+static void sdr_tetra_audio(void *user, const int16_t *pcm, int n, int rate)
+{
+	sdr_ctx *c = user;
+	if (rate <= 0) return;
+	float step = (float)rate / (float)AR;   /* input samples advanced per output sample */
+	for (int i = 0; i < n; i++) {
+		float cur = pcm[i] * (1.0f / 32768.0f);
+		while (c->tetra_phase < 1.0f) {
+			float s = c->tetra_prev + (cur - c->tetra_prev) * c->tetra_phase;
+			audio_push(c, s, s);
+			c->tetra_phase += step;
+		}
+		c->tetra_phase -= 1.0f;
+		c->tetra_prev = cur;
 	}
 }
 
@@ -631,13 +693,34 @@ static int default_bw(int mode)
 	return 10000;
 }
 
+static void hil_design(void);
+
 /* (re)build filters for the current mode; called with lk held */
 static void configure(sdr_ctx *c)
 {
+	if (c->mode == SDR_ADSB) {
+		/* magnitude (PPM) demod: offset-invariant, so just keep the signal off DC */
+		c->off = OFFSET;
+		if (!c->adsb) c->adsb = adsb_new();
+		if (c->dig) { dig_free(c->dig); c->dig = NULL; }
+		c->spec_valid = 0;
+		c->reconfig = 0;
+		return;
+	}
 	c->off = c->freq < 1500000 ? -OFFSET : OFFSET;
 	c->nco_step = -2 * M_PI * (double)c->off / FS;
 	firc_init(&c->d1, 48, 4, 150000.0 / FS);
 	firc_init(&c->d2, 80, 2, 105000.0 / 480000.0);
+	if (mode_is_narrow_digital(c->mode)) {
+		if (c->dig) dig_free(c->dig);     /* rebuild for this mode/freq (resets decoder state) */
+		c->dig = dig_new(c->mode, c->freq);
+		c->tetra_prev = 0; c->tetra_phase = 0;
+		if (c->dig) dig_set_audio_cb(c->dig, sdr_tetra_audio, c);   /* TETRA clear voice -> speaker */
+		c->spec_valid = 0;
+		c->reconfig = 0;
+		return;
+	}
+	if (c->dig) { dig_free(c->dig); c->dig = NULL; }   /* leaving a digital mode */
 	if (c->mode == SDR_WFM) {
 		firr_init(&c->mono, 96, 5, 15000.0 / FS2);
 		firr_init(&c->stereo, 96, 5, 15000.0 / FS2);
@@ -669,7 +752,10 @@ static void configure(sdr_ctx *c)
 		else if (c->mode == SDR_CW) firc_init(&c->ch, 191, 1, half / AR);
 		else firc_init(&c->ch, 129, 1, half / AR);
 		c->am_dc = 0; c->am_car = 0; c->agc = 0.01;
-		c->sam_ph = 0; c->sam_w = 0; c->sam_car = 0; c->sam_dc = 0;
+		c->sam_ph = 0; c->sam_w = 0; c->sam_car = 0; c->sam_dc = 0; c->sam_lock = 0;
+		hil_design();
+		memset(c->hil_q, 0, sizeof c->hil_q); memset(c->hil_i, 0, sizeof c->hil_i); c->hil_pos = 0;
+		memset(c->anf_w, 0, sizeof c->anf_w); memset(c->anf_h, 0, sizeof c->anf_h); c->anf_pos = 0;
 		c->nr_init = 0; c->nr_pos = 0;
 		memset(c->nr_out, 0, sizeof c->nr_out);
 	}
@@ -861,6 +947,68 @@ static float nr_process(sdr_ctx *c, float x)
 	return y;
 }
 
+/* Automatic notch: an NLMS predictor fed with the signal delayed by 0.5 ms learns whatever is
+   periodic (heterodyne whistles, carriers of other stations) and subtracts it; speech changes too
+   fast to be predicted, so it passes. */
+#ifndef ANF_N
+#define ANF_N 128
+#endif
+#ifndef ANF_D
+#define ANF_D 192
+#endif
+#ifndef ANF_MU
+#define ANF_MU 0.0005f
+#endif
+#define ANF_L 512
+static float anf_process(sdr_ctx *c, float x)
+{
+	c->anf_h[c->anf_pos] = x;
+	float y = 0, pw = 1e-6f;
+	int p = c->anf_pos - ANF_D;
+	for (int k = 0; k < ANF_N; k++) {
+		float r = c->anf_h[(p - k) & (ANF_L - 1)];
+		y += c->anf_w[k] * r;
+		pw += r * r;
+	}
+	float e = x - y;
+	float mu = ANF_MU / pw;
+	for (int k = 0; k < ANF_N; k++) {
+		float r = c->anf_h[(p - k) & (ANF_L - 1)];
+		c->anf_w[k] = c->anf_w[k] * 0.99999f + mu * e * r;
+	}
+	c->anf_pos = (c->anf_pos + 1) & (ANF_L - 1);
+	return e;
+}
+
+/* Hilbert transformer (255 taps, Blackman) for the SAM sideband selector */
+#define HIL_N 255
+static float hil_h[HIL_N];
+static void hil_design(void)
+{
+	if (hil_h[0] != 0) return;
+	for (int i = 0; i < HIL_N; i++) {
+		int k = i - (HIL_N - 1) / 2;
+		double w = 0.42 - 0.5 * cos(2 * M_PI * i / (HIL_N - 1)) + 0.08 * cos(4 * M_PI * i / (HIL_N - 1));
+		hil_h[i] = (k & 1) ? (float)(2.0 / (M_PI * k) * w) : 0.0f;
+	}
+}
+
+/* Phasing-method sideband selection on the carrier-locked baseband: usb = I - H{Q}, lsb = I + H{Q}.
+   A locked DSB signal has Q ~ 0, so the wanted audio passes untouched; interference on one side
+   shows up in Q and is cancelled on that side. */
+static float sideband_select(sdr_ctx *c, cf rot, int sb)
+{
+	float q = cimagf(rot), i = crealf(rot);
+	c->hil_q[c->hil_pos] = q; c->hil_q[c->hil_pos + HIL_N] = q;
+	c->hil_i[c->hil_pos] = i; c->hil_i[c->hil_pos + HIL_N] = i;
+	if (++c->hil_pos == HIL_N) c->hil_pos = 0;
+	const float *bq = c->hil_q + c->hil_pos;          /* oldest .. newest */
+	float hq = 0;
+	for (int k = 0; k < HIL_N; k += 2) hq += hil_h[k] * bq[HIL_N - 1 - k];   /* taps are non-zero at even indices (centre 127 is odd) */
+	float id = c->hil_i[c->hil_pos + (HIL_N - 1) / 2];
+	return sb == 1 ? id - hq : id + hq;
+}
+
 static void demod_narrow(sdr_ctx *c, cf z)
 {
 	/* noise blanker on the 240 kHz stream: blank impulses far above the average level */
@@ -890,31 +1038,47 @@ static void demod_narrow(sdr_ctx *c, cf z)
 	} else {
 		firc_push(&c->ch, y, &w);
 		c->pwr_acc += crealf(w * conjf(w)); c->pwr_n++;
-		if (c->mode == SDR_AM && c->sam_on) {
-			/* synchronous AM: PLL on the carrier, demodulate the in-phase part */
-			cf rot = w * ((float)cos(c->sam_ph) - (float)sin(c->sam_ph) * I);
-			double err = atan2(cimagf(rot), crealf(rot) + 1e-12);
-			c->sam_w += 0.00002 * err;
-			if (c->sam_w > 0.02) c->sam_w = 0.02;
-			if (c->sam_w < -0.02) c->sam_w = -0.02;
-			c->sam_ph += c->sam_w + 0.01 * err;
-			if (c->sam_ph > M_PI) c->sam_ph -= 2 * M_PI;
-			if (c->sam_ph < -M_PI) c->sam_ph += 2 * M_PI;
-			float re = crealf(rot);
-			c->sam_car += (fabsf(re) - c->sam_car) * 0.0005;
-			c->sam_dc += (re - c->sam_dc) * 0.002;
-			out = c->sam_car > 1e-6 ? (float)((re - c->sam_dc) / c->sam_car) * 0.35f : 0;
-		} else if (c->mode == SDR_AM) {
+		if (c->mode == SDR_AM) {
+			/* envelope detector (always computed: fallback while SAM is not locked) */
 			float env = cabsf(w);
 			c->am_car += (env - c->am_car) * 0.0005;
 			c->am_dc += (env - c->am_dc) * 0.002;
-			out = c->am_car > 1e-6 ? (float)((env - c->am_dc) / c->am_car) * 0.35f : 0;
+			float env_out = c->am_car > 1e-6 ? (float)((env - c->am_dc) / c->am_car) * 0.35f : 0;
+			out = env_out;
+			if (c->sam_on) {
+				/* synchronous AM: PLL on the carrier, demodulate the in-phase part */
+				cf rot = w * ((float)cos(c->sam_ph) - (float)sin(c->sam_ph) * I);
+				double err = atan2(cimagf(rot), crealf(rot) + 1e-12);
+				c->sam_w += 0.00002 * err;
+				if (c->sam_w > 0.02) c->sam_w = 0.02;
+				if (c->sam_w < -0.02) c->sam_w = -0.02;
+				c->sam_ph += c->sam_w + 0.01 * err;
+				if (c->sam_ph > M_PI) c->sam_ph -= 2 * M_PI;
+				if (c->sam_ph < -M_PI) c->sam_ph += 2 * M_PI;
+				float re = crealf(rot);
+				c->sam_lock += (re / (cabsf(rot) + 1e-12f) - c->sam_lock) * 0.0005;   /* ~1 locked, ~0 not */
+				c->sam_car += (fabsf(re) - c->sam_car) * 0.0005;
+				float sam_out;
+				if (c->am_sb) {
+					float a = sideband_select(c, rot, c->am_sb);
+					c->sam_dc += (a - c->sam_dc) * 0.002;
+					sam_out = c->sam_car > 1e-6 ? (float)((a - c->sam_dc) / c->sam_car) * 0.35f : 0;
+				} else {
+					c->sam_dc += (re - c->sam_dc) * 0.002;
+					sam_out = c->sam_car > 1e-6 ? (float)((re - c->sam_dc) / c->sam_car) * 0.35f : 0;
+				}
+				/* blend to the envelope detector while the PLL is unlocked (fades, tuning) */
+				float k = (float)((c->sam_lock - 0.55) / 0.3);
+				k = k < 0 ? 0 : k > 1 ? 1 : k;
+				out = k * sam_out + (1 - k) * env_out;
+			}
 		} else { /* NFM */
 			cf p = w * conjf(c->last48);
 			c->last48 = w;
 			out = cargf(p) * (float)(AR / (2 * M_PI * 5000.0)) * 0.35f;
 		}
 	}
+	if (c->anf_on && c->mode != SDR_NFM) out = anf_process(c, out);
 	if (c->nr_level > 0) out = nr_process(c, out) * 1.2f;
 	/* squelch with soft gate */
 	float target = (c->squelch <= 0 || c->snr_db >= c->squelch) ? 1.0f : 0.0f;
@@ -973,7 +1137,7 @@ static void spectrum_update(sdr_ctx *c)
 			if (++cnt >= 5) { wfm_set_bw(c, want); cnt = 0; }
 		}
 	}
-	if (c->mode == SDR_WFM) c->level_db = pk;
+	if (c->mode == SDR_WFM || c->dig) c->level_db = pk;
 	else if (c->pwr_n) { c->level_db = 10 * log10(c->pwr_acc / c->pwr_n + 1e-12); c->pwr_acc = 0; c->pwr_n = 0; }
 }
 
@@ -984,6 +1148,11 @@ static void rx_cb(unsigned char *buf, uint32_t len, void *ctx)
 	if (c->sweeping) return;
 	pthread_mutex_lock(&c->lk);
 	if (c->reconfig) configure(c);
+	if (c->mode == SDR_ADSB) {
+		if (c->adsb) adsb_process(c->adsb, buf, (int)len, adsb_emit_cb, c);
+		pthread_mutex_unlock(&c->lk);
+		return;
+	}
 	int ovl = 0;
 	for (uint32_t i = 0; i + 1 < len; i += 2) {
 		if (buf[i] == 0 || buf[i] == 255) ovl++;
@@ -1002,6 +1171,7 @@ static void rx_cb(unsigned char *buf, uint32_t len, void *ctx)
 		if (!firc_push(&c->d1, z, &a)) continue;
 		if (!firc_push(&c->d2, a, &b)) continue;
 		if (c->mode == SDR_WFM) demod_wfm(c, b);
+		else if (c->dig) dig_process1(c->dig, crealf(b), cimagf(b), adsb_emit_cb, c);
 		else demod_narrow(c, b);
 	}
 	c->ovl_count = ovl;
@@ -1021,6 +1191,7 @@ static void *rx_main(void *a)
 static void start_rx(sdr_ctx *c)
 {
 	rtlsdr_reset_buffer(c->dev);
+	c->alive = 1;
 	c->running = 1;
 	pthread_create(&c->thr, NULL, rx_main, c);
 }
@@ -1070,6 +1241,8 @@ sdr_ctx *sdr_open(int index, char *err, size_t errlen)
 	pthread_mutex_init(&c->lk, NULL);
 	pthread_mutex_init(&c->usb_lk, NULL);
 	pthread_mutex_init(&c->a_lk, NULL);
+	pthread_mutex_init(&c->iq_lk, NULL);
+	c->dev_fs = FS;
 	c->aud = calloc(AUD_FRAMES * 2, sizeof(float));
 	c->tap_fd = -1;
 	c->volume = 0.8f;
@@ -1096,6 +1269,8 @@ void sdr_close(sdr_ctx *c)
 	stop_rx(c);
 	audio_close(c);
 	rtlsdr_close(c->dev);
+	if (c->adsb) adsb_free(c->adsb);
+	if (c->dig) dig_free(c->dig);
 	free(c->aud);
 	free(c);
 }
@@ -1162,11 +1337,51 @@ uint32_t sdr_freq(sdr_ctx *c) { return c->freq; }
 
 void sdr_set_mode(sdr_ctx *c, int mode, int bw)
 {
+	int newfs = mode_fs(mode);
+	int ratechg = newfs != c->dev_fs;
+	/* A digital decoder may want a different device sample rate; that needs the async reader
+	   stopped (stop_rx joins the rx thread, so the lock must not be held while doing it). */
+	if (ratechg) stop_rx(c);
 	pthread_mutex_lock(&c->lk);
 	c->mode = mode;
 	c->bw = bw > 0 ? bw : default_bw(mode);
 	c->reconfig = 1;
 	pthread_mutex_unlock(&c->lk);
+	if (ratechg) {
+		c->dev_fs = newfs;
+		pthread_mutex_lock(&c->usb_lk);
+		rtlsdr_set_sample_rate(c->dev, (uint32_t)newfs);
+		pthread_mutex_unlock(&c->usb_lk);
+		hw_tune(c);
+		start_rx(c);
+	}
+}
+
+int sdr_poll_items(sdr_ctx *c, sdr_item *out, int max)
+{
+	int n = 0;
+	pthread_mutex_lock(&c->iq_lk);
+	while (n < max && c->iq_fill > 0) {
+		out[n++] = c->itemq[c->iq_rd];
+		c->iq_rd = (c->iq_rd + 1) % ITEMQ_N;
+		c->iq_fill--;
+	}
+	pthread_mutex_unlock(&c->iq_lk);
+	return n;
+}
+
+int sdr_mode_is_decoder(int mode) { return mode >= SDR_ADSB; }
+
+uint32_t sdr_mode_home_freq(int mode)
+{
+	if (mode == SDR_ADSB) return 1090000000u;
+	if (mode == SDR_AIS) return 162000000u;   /* midpoint of 161.975 / 162.025 */
+	if (mode == SDR_ACARS) return 131525000u;  /* EU primary ACARS channel */
+	if (mode == SDR_APRS) return 144800000u;   /* EU APRS */
+	if (mode == SDR_ISM) return 433920000u;    /* 433 MHz ISM centre */
+	if (mode == SDR_TETRA) return 390000000u;  /* European emergency TETRA band 380-400 MHz */
+	if (mode == SDR_LRPT) return 137900000u;   /* Meteor-M N2-4 LRPT */
+	return 0u;
 }
 
 void sdr_set_volume(sdr_ctx *c, float v) { c->volume = v; }
@@ -1192,6 +1407,8 @@ void sdr_set_noise_reduction(sdr_ctx *c, int level)
 
 void sdr_set_noise_blanker(sdr_ctx *c, int on) { pthread_mutex_lock(&c->lk); c->nb_on = on; pthread_mutex_unlock(&c->lk); }
 void sdr_set_sync_am(sdr_ctx *c, int on) { pthread_mutex_lock(&c->lk); c->sam_on = on; pthread_mutex_unlock(&c->lk); }
+void sdr_set_auto_notch(sdr_ctx *c, int on) { pthread_mutex_lock(&c->lk); c->anf_on = on; memset(c->anf_w, 0, sizeof c->anf_w); pthread_mutex_unlock(&c->lk); }
+void sdr_set_am_sideband(sdr_ctx *c, int sb) { pthread_mutex_lock(&c->lk); c->am_sb = sb < 0 || sb > 2 ? 0 : sb; pthread_mutex_unlock(&c->lk); }
 
 void sdr_set_adaptive_fm(sdr_ctx *c, int on)
 {
@@ -1439,4 +1656,32 @@ int sdr_sweep(sdr_ctx *c, double start, double stop, double res, float **out, do
 	*first = start;
 	*binhz = bw;
 	return nbins;
+}
+
+int sdr_image_info(sdr_ctx *c, int ch, int *apid, int *rows)
+{
+	int w = 0;
+	if (apid) *apid = -1;
+	if (rows) *rows = 0;
+	pthread_mutex_lock(&c->lk);
+	struct lrpt *l = c->dig ? dig_lrpt(c->dig) : NULL;
+	if (l && ch >= 0 && ch < LRPT_CHANNELS) {
+		lrpt_status st;
+		lrpt_get_status(l, &st);
+		if (apid) *apid = st.apid[ch];
+		if (rows) *rows = st.rows[ch];
+		w = st.rows[ch] > 0 ? LRPT_WIDTH : 0;
+	}
+	pthread_mutex_unlock(&c->lk);
+	return w;
+}
+
+int sdr_image_copy(sdr_ctx *c, int ch, uint8_t *dst, int max_rows)
+{
+	int n = 0;
+	pthread_mutex_lock(&c->lk);
+	struct lrpt *l = c->dig ? dig_lrpt(c->dig) : NULL;
+	if (l) n = lrpt_copy_channel(l, ch, dst, max_rows);
+	pthread_mutex_unlock(&c->lk);
+	return n;
 }

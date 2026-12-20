@@ -2,8 +2,16 @@ import Foundation
 
 enum Mode: Int, CaseIterable, Identifiable, Codable {
     case wfm = 0, nfm = 1, am = 2, usb = 3, lsb = 4, cw = 5
+    case adsb = 6   // digital decoder: aircraft (1090 MHz)
+    case ais = 7    // digital decoder: ships (162 MHz)
+    case pocsag = 8 // digital decoder: pagers
+    case acars = 9  // digital decoder: aircraft datalink (VHF AM)
+    case aprs = 10  // digital decoder: APRS packet (144.8 MHz)
+    case ism = 11   // digital decoder: 433/868 MHz sensors and remotes
+    case tetra = 12 // digital decoder: TETRA base station identity (no speech)
+    case lrpt = 13  // digital decoder: Meteor-M weather satellite pictures (137 MHz)
     var id: Int { rawValue }
-    var label: String { ["WFM", "NFM", "AM", "USB", "LSB", "CW"][rawValue] }
+    var label: String { ["WFM", "NFM", "AM", "USB", "LSB", "CW", "ADS-B", "AIS", "POCSAG", "ACARS", "APRS", "ISM", "TETRA", "LRPT"][rawValue] }
     var bandwidths: [Int] {
         switch self {
         // TEF6686-style steps (the widest = automatic when adaptive FM is on)
@@ -12,9 +20,36 @@ enum Mode: Int, CaseIterable, Identifiable, Codable {
         case .am: return [3_000, 6_000, 9_000, 10_000]
         case .usb, .lsb: return [1_800, 2_400, 2_700, 3_000]
         case .cw: return [250, 500, 1_000]
+        case .adsb, .ais, .pocsag, .acars, .aprs, .ism, .tetra, .lrpt: return []
         }
     }
-    var defaultBandwidth: Int { [200_000, 12_500, 9_000, 2_700, 2_700, 500][rawValue] }
+    var defaultBandwidth: Int { [200_000, 12_500, 9_000, 2_700, 2_700, 500, 0, 0, 0, 0, 0, 0, 0, 0][rawValue] }
+    /// Digital decoders produce decoded items (aircraft, ships, pages) instead of tunable audio.
+    var isDecoder: Bool { rawValue >= Mode.adsb.rawValue }
+    /// Band to sweep when scanning for this digital signal: (low Hz, high Hz, channel spacing Hz).
+    /// nil for modes that live on a single fixed frequency (ADS-B, APRS) or have no useful sweep.
+    var scanBand: (lo: Double, hi: Double, step: Double)? {
+        switch self {
+        case .tetra:  return (390_000_000, 400_000_000, 25_000)
+        case .pocsag: return (160_000_000, 174_000_000, 12_500)
+        case .acars:  return (131_000_000, 132_100_000, 25_000)
+        case .ism:    return (433_050_000, 434_800_000, 25_000)
+        default:      return nil
+        }
+    }
+    /// Fixed home frequency for a decoder (Hz), 0 if the user must tune it (e.g. POCSAG).
+    var homeFreq: UInt32 {
+        switch self {
+        case .adsb: return 1_090_000_000
+        case .ais: return 162_000_000
+        case .acars: return 131_525_000
+        case .aprs: return 144_800_000
+        case .ism: return 433_920_000
+        case .lrpt: return 137_900_000
+        case .tetra: return 394_537_500   // verified MNC4 control channel (Lithuania)
+        default: return 0
+        }
+    }
 }
 
 func formatFreq(_ hz: UInt32) -> String {
@@ -86,6 +121,54 @@ struct RadioStatus: Equatable {
     var offsetKHz = 0.0
 }
 
+/// A live aircraft decoded from ADS-B, merged across messages and keyed by ICAO address.
+struct Aircraft: Identifiable, Hashable {
+    var icao: UInt32
+    var flight = ""
+    var altitude = 0      // feet
+    var speed = 0         // knots ground speed
+    var track = 0         // degrees
+    var lat = 0.0
+    var lon = 0.0
+    var hasPos = false
+    var updated = Date()
+    var id: UInt32 { icao }
+    var hex: String { String(format: "%06X", icao) }
+}
+
+/// A live ship decoded from AIS, merged across messages and keyed by MMSI.
+struct Ship: Identifiable, Hashable {
+    var mmsi: UInt32
+    var name = ""
+    var speed = -1.0     // knots
+    var course = -1.0    // degrees
+    var heading = -1.0   // degrees
+    var lat = 0.0
+    var lon = 0.0
+    var hasPos = false
+    var updated = Date()
+    var id: UInt32 { mmsi }
+}
+
+/// Latest reading of an ISM sensor (thermometer etc.), keyed by device + id.
+struct Sensor: Identifiable, Hashable {
+    var key: String
+    var name: String
+    var reading: String
+    var temp: Double?
+    var humidity: Int?
+    var updated = Date()
+    var id: String { key }
+}
+
+/// A one-shot decoded text message (POCSAG page, …) for a scrolling log.
+struct DecodedMessage: Identifiable, Hashable {
+    let id = UUID()
+    var time: Date
+    var tag: String      // capcode/address
+    var text: String
+}
+
 struct FMStation: Identifiable, Hashable, Codable {
     var freq: UInt32
     var level: Double
@@ -119,6 +202,15 @@ struct Signal: Identifiable, Hashable {
     var band: String
     var mode: Mode
     var spur: Bool
+    var id: UInt32 { freq }
+}
+
+/// A digital signal found by scanDigital: a carrier that produced a decoded identity.
+struct DigitalStation: Identifiable, Hashable {
+    var freq: UInt32
+    var title: String
+    var detail: String
+    var clear: Bool      // true = decoded and not encrypted (e.g. TETRA enc=00)
     var id: UInt32 { freq }
 }
 

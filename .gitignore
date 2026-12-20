@@ -49,3 +49,8 @@ ios/RTLTVRemote.xcodeproj/
 
 # research captures
 app/tests/captures/
+radio/tests/decode
+radio/tests/nrdemo
+radio/tests/nrtest
+tools/spurscan
+vendor/openacelp/

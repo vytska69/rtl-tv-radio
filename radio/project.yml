@@ -17,6 +17,9 @@ targets:
       - path: ../vendor/rtlsdr
         includes: ["*.c", "*.h"]
         compilerFlags: ["-w"]
+      - path: ../vendor/rtl_433
+        includes: ["src/*.c", "src/devices/*.c", "include/*.h"]
+        compilerFlags: ["-w"]
     settings:
       base:
         PRODUCT_NAME: "RTL Radio"
@@ -29,7 +32,7 @@ targets:
         INFOPLIST_KEY_NSHumanReadableCopyright: "GPL-2.0-or-later"
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "RTL Radio plays the radio on your iPhone on the home network."
         SWIFT_OBJC_BRIDGING_HEADER: App/Bridging.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/../vendor/rtlsdr", "/opt/homebrew/include/libusb-1.0"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/../vendor/rtlsdr", "$(SRCROOT)/../vendor/rtl_433/include", "/opt/homebrew/include/libusb-1.0"]
         LIBRARY_SEARCH_PATHS: ["/opt/homebrew/lib"]
         OTHER_LDFLAGS: ["-lusb-1.0", "-framework", "AudioToolbox"]
         GCC_PREPROCESSOR_DEFINITIONS: ["rtlsdr_STATIC=1", "$(inherited)"]

@@ -146,6 +146,7 @@ final class RadioServer {
             case "/api/scan/fm": e.scanFM()
             case "/api/scan/am": if let band = AMBand.all.first(where: { $0.id == qy["band"] }) { e.scanAM(band) }
             case "/api/scan/all": e.scanAllBands(hf: b("hf") ?? false, vhfuhf: b("vhf") ?? true, readRDS: true, threshold: 12)
+            case "/api/scan/digital": if let m = qy["m"].flatMap(Int.init).flatMap(Mode.init(rawValue:)) { e.scanDigital(m) }
             case "/api/cancel": e.cancelBusy()
             case "/api/optimizegain": e.optimizeGain()
             case "/api/memory/save": e.saveMemory(name: (qy["name"] ?? "").isEmpty ? nil : qy["name"])
@@ -194,6 +195,7 @@ final class RadioServer {
                              "macMuted": e.muted, "squelch": e.squelch],
                 "memories": e.memories.map { ["id": $0.id.uuidString, "name": $0.name, "freq": formatFreq($0.freq), "mode": $0.mode.label] },
                 "results": results,
+                "digital": e.digitalStations.map { ["hz": $0.freq, "title": $0.title, "detail": $0.detail, "clear": $0.clear] },
                 "status": e.statusText(),
             ]
             self.q.async { reply("200 OK", "application/json", self.json(o)) }

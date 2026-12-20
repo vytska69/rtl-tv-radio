@@ -31,6 +31,10 @@ final class RadioEngine: ObservableObject {
     @Published var nrLevel: Int = UserDefaults.standard.integer(forKey: "nrLevel") { didSet { UserDefaults.standard.set(nrLevel, forKey: "nrLevel"); applyDSP() } }
     @Published var noiseBlanker: Bool = UserDefaults.standard.bool(forKey: "nbOn") { didSet { UserDefaults.standard.set(noiseBlanker, forKey: "nbOn"); applyDSP() } }
     @Published var syncAM: Bool = UserDefaults.standard.object(forKey: "samOn") as? Bool ?? true { didSet { UserDefaults.standard.set(syncAM, forKey: "samOn"); applyDSP() } }
+    /// SAM sideband: 0 both, 1 upper, 2 lower (pick the side away from interference)
+    @Published var amSideband: Int = UserDefaults.standard.integer(forKey: "amSideband") { didSet { UserDefaults.standard.set(amSideband, forKey: "amSideband"); applyDSP() } }
+    /// Automatic notch for heterodyne whistles (AM/SSB/CW)
+    @Published var autoNotch: Bool = UserDefaults.standard.bool(forKey: "anfOn") { didSet { UserDefaults.standard.set(autoNotch, forKey: "anfOn"); applyDSP() } }
     @Published var fmEQ: Bool = UserDefaults.standard.object(forKey: "fmEQ") as? Bool ?? true { didSet { UserDefaults.standard.set(fmEQ, forKey: "fmEQ"); applyDSP() } }
     @Published var fmIMS: Bool = UserDefaults.standard.object(forKey: "fmIMS") as? Bool ?? true { didSet { UserDefaults.standard.set(fmIMS, forKey: "fmIMS"); applyDSP() } }
     @Published var softMute: Bool = UserDefaults.standard.bool(forKey: "softMute") { didSet { UserDefaults.standard.set(softMute, forKey: "softMute"); applyDSP() } }
@@ -53,10 +57,26 @@ final class RadioEngine: ObservableObject {
     @Published var sweepStart = 0.0
     @Published var sweepBin = 1.0
     @Published var signals: [Signal] = []
+    @Published var digitalStations: [DigitalStation] = []
     @Published var memories: [Memory] = []
     @Published var stations: [Station] = []
+    @Published var aircraft: [Aircraft] = []
+    @Published var ships: [Ship] = []
+    @Published var messages: [DecodedMessage] = []   // POCSAG pages etc. (newest first)
+    @Published var sensors: [Sensor] = []
+    @Published var satImages: [SatImage] = []
+    var satState = SatelliteState()
+    private var satTick = 0
+    private var sensorTable: [String: Sensor] = [:]
+    private var acTable: [UInt32: Aircraft] = [:]
+    private var shipTable: [UInt32: Ship] = [:]
 
-    private let be = Backend()
+    private struct ACUpdate { var icao: UInt32; var flight: String; var alt: Int; var speed: Int; var track: Int; var lat: Double; var lon: Double; var hasPos: Bool }
+    private struct ShipUpdate { var mmsi: UInt32; var name: String; var speed: Double; var course: Double; var heading: Double; var lat: Double; var lon: Double; var hasPos: Bool }
+    private struct MsgUpdate { var tag: String; var text: String }
+    private struct SensorUpdate { var key: String; var name: String; var reading: String; var temp: Double; var hum: Double }
+
+    let be = Backend()
     private var timer: Timer?
     private var announceWork: DispatchWorkItem?
     private var lastPS = "", lastRT = ""
@@ -195,7 +215,7 @@ final class RadioEngine: ObservableObject {
     func applyDeemph() { let d = UserDefaults.standard.object(forKey: "deemph") as? Int ?? 50; be.q.async { if let c = self.be.ctx { sdr_set_deemphasis(c, Int32(d)) } } }
 
     func applyDSP() {
-        let nr = nrLevel, nb = noiseBlanker, sam = syncAM, afm = adaptiveFM, eq = fmEQ, ims = fmIMS, sm = softMute
+        let nr = nrLevel, nb = noiseBlanker, sam = syncAM, sb = amSideband, anf = autoNotch, afm = adaptiveFM, eq = fmEQ, ims = fmIMS, sm = softMute
         be.q.async {
             guard let c = self.be.ctx else { return }
             sdr_set_fm_eq(c, eq ? 1 : 0)
@@ -204,6 +224,8 @@ final class RadioEngine: ObservableObject {
             sdr_set_noise_reduction(c, Int32(nr))
             sdr_set_noise_blanker(c, nb ? 1 : 0)
             sdr_set_sync_am(c, sam ? 1 : 0)
+            sdr_set_am_sideband(c, Int32(sb))
+            sdr_set_auto_notch(c, anf ? 1 : 0)
             sdr_set_adaptive_fm(c, afm ? 1 : 0)
         }
     }
@@ -273,6 +295,52 @@ final class RadioEngine: ObservableObject {
         let b = bandwidth
         be.q.async { if let c = self.be.ctx { sdr_set_mode(c, Int32(m.rawValue), Int32(b)) } }
         if step > 200_000 || (m != .wfm && step == 100_000 && freq < 30_000_000) { setStep(m == .am ? 9_000 : 5_000) }
+        // a decoder lives on its own fixed band
+        if m.isDecoder {
+            // digital decoders need full sensitivity; a manual gain tuned for a strong FM
+            // station is far too low (e.g. TETRA won't decode at 20 dB), so always run them
+            // on automatic gain
+            if UserDefaults.standard.object(forKey: "gainAuto") as? Bool != true {
+                UserDefaults.standard.set(true, forKey: "gainAuto")
+                applyGain()
+            }
+            acTable.removeAll(); aircraft = []
+            shipTable.removeAll(); ships = []
+            sensorTable.removeAll(); sensors = []
+            messages = []
+            if m == .lrpt { resetSatellite() }
+            if m.homeFreq > 0 && freq != m.homeFreq {
+                tune(m.homeFreq, announce: false)
+            } else if m.homeFreq == 0, let sb = m.scanBand, Double(freq) < sb.lo || Double(freq) > sb.hi {
+                // no fixed home frequency, but the current tuning is outside this decoder's
+                // band — drop into the band so the right demodulation has something to chew on
+                tune(UInt32(sb.lo), announce: false)
+            }
+        }
+    }
+
+    /// Open a decoder page: remember the listening frequency/mode so we can come back to it.
+    func enterDecoder(_ m: Mode) {
+        guard m.isDecoder else { return }
+        if !mode.isDecoder {
+            let d = UserDefaults.standard
+            d.set(Int(freq), forKey: "analogFreq"); d.set(mode.rawValue, forKey: "analogMode")
+            d.set(bandwidth, forKey: "analogBW"); d.set(step, forKey: "analogStep")
+        }
+        if mode != m { setMode(m) }
+    }
+
+    /// Leave a decoder page: back to the station that was playing before.
+    func leaveDecoder() {
+        guard mode.isDecoder else { return }
+        let d = UserDefaults.standard
+        let f = d.integer(forKey: "analogFreq")
+        let m = Mode(rawValue: d.integer(forKey: "analogMode")).flatMap { $0.isDecoder ? nil : $0 } ?? .wfm
+        let bw = d.integer(forKey: "analogBW")
+        let st = d.integer(forKey: "analogStep")
+        setMode(m, bandwidth: bw > 0 ? bw : nil)
+        if st > 0 { setStep(st) }
+        tune(f > 0 ? UInt32(f) : 96_200_000, announce: false)
     }
 
     func setBandwidth(_ b: Int) { setMode(mode, bandwidth: b) }
@@ -296,9 +364,58 @@ final class RadioEngine: ObservableObject {
     // MARK: polling
 
     private func poll() {
+        let decoding = mode.isDecoder
+        let lrptOn = mode == .lrpt
+        satTick += 1
+        let satDue = lrptOn && satTick % 4 == 0
         be.q.async {
             guard let c = self.be.ctx else { return }
             if sdr_alive(c) == 0 { DispatchQueue.main.async { self.deviceState = .lost }; return }
+            if decoding {
+                var items = [sdr_item](repeating: sdr_item(), count: 128)
+                let n = items.withUnsafeMutableBufferPointer { Int(sdr_poll_items(c, $0.baseAddress, 128)) }
+                var ups: [ACUpdate] = []
+                var ships: [ShipUpdate] = []
+                var msgs: [MsgUpdate] = []
+                var sens: [SensorUpdate] = []
+                for i in 0..<n {
+                    let it = items[i]
+                    switch Int(it.kind) {
+                    case Int(SDR_IT_AIRCRAFT):
+                        ups.append(ACUpdate(icao: it.id, flight: cString(it.title),
+                                            alt: Int(it.v1), speed: Int(it.v2), track: Int(it.v3),
+                                            lat: it.lat, lon: it.lon, hasPos: (it.flags & 1) != 0))
+                    case Int(SDR_IT_SHIP):
+                        ships.append(ShipUpdate(mmsi: it.id, name: cString(it.title),
+                                                speed: it.v1, course: it.v2, heading: it.v3,
+                                                lat: it.lat, lon: it.lon, hasPos: (it.flags & 1) != 0))
+                    case Int(SDR_IT_SENSOR):
+                        let name = cString(it.title)
+                        sens.append(SensorUpdate(key: "\(name)#\(it.id)", name: name, reading: cString(it.text), temp: it.v1, hum: it.v2))
+                        msgs.append(MsgUpdate(tag: name, text: cString(it.text)))
+                    default:   // SDR_IT_PAGER / SDR_IT_LOG
+                        msgs.append(MsgUpdate(tag: cString(it.title), text: cString(it.text)))
+                    }
+                }
+                if satDue { self.pollSatellite(c) }
+                if !ups.isEmpty || !self.acTable.isEmpty || !ships.isEmpty || !self.shipTable.isEmpty || !msgs.isEmpty {
+                    DispatchQueue.main.async { self.mergeDecoded(ups, ships, msgs, sens) }
+                }
+                // refresh the signal meter for digital modes too, or it keeps showing the
+                // last analog reading (e.g. a stale "28 dB, stereo" from FM)
+                var ds = sdr_status()
+                sdr_get_status(c, &ds)
+                let dst = RadioStatus(level: ds.level_db, snr: ds.snr_db, stereo: false,
+                                      squelchOpen: true, overload: ds.overload != 0,
+                                      multipath: 0, usn: 0, offsetKHz: 0)
+                DispatchQueue.main.async {
+                    var rounded = dst
+                    rounded.snr = dst.snr.rounded()
+                    rounded.level = dst.level.rounded()
+                    if rounded != self.status { self.status = rounded }
+                }
+                return
+            }
             var s = sdr_status()
             sdr_get_status(c, &s)
             var r = sdr_rds()
@@ -338,6 +455,47 @@ final class RadioEngine: ObservableObject {
                 if self.mode == .wfm && info != self.rds { self.rds = info; self.rdsChanged(info) }
                 if n > 0 && self.live.spectrumVisible { self.spectrum = sp }
             }
+        }
+    }
+
+    /// Merge decoded items into the live tables / message log (main actor), prune the stale.
+    private func mergeDecoded(_ ups: [ACUpdate], _ shipUps: [ShipUpdate], _ msgs: [MsgUpdate], _ sens: [SensorUpdate] = []) {
+        let now = Date()
+        for u in sens {
+            sensorTable[u.key] = Sensor(key: u.key, name: u.name, reading: u.reading,
+                                        temp: u.temp, humidity: u.hum >= 0 ? Int(u.hum) : nil, updated: now)
+        }
+        if !sens.isEmpty { sensors = sensorTable.values.sorted { $0.name < $1.name } }
+        for u in ups {
+            var a = acTable[u.icao] ?? Aircraft(icao: u.icao)
+            if !u.flight.isEmpty { a.flight = u.flight }
+            if u.alt != 0 { a.altitude = u.alt }
+            if u.speed != 0 { a.speed = u.speed; a.track = u.track }
+            if u.hasPos { a.lat = u.lat; a.lon = u.lon; a.hasPos = true }
+            a.updated = now
+            acTable[u.icao] = a
+        }
+        if !ups.isEmpty || !acTable.isEmpty {
+            acTable = acTable.filter { now.timeIntervalSince($0.value.updated) < 60 }
+            aircraft = acTable.values.sorted { $0.updated > $1.updated }
+        }
+        for u in shipUps {
+            var s = shipTable[u.mmsi] ?? Ship(mmsi: u.mmsi)
+            if !u.name.isEmpty { s.name = u.name }
+            if u.speed >= 0 { s.speed = u.speed }
+            if u.course >= 0 { s.course = u.course }
+            if u.heading >= 0 && u.heading < 360 { s.heading = u.heading }
+            if u.hasPos { s.lat = u.lat; s.lon = u.lon; s.hasPos = true }
+            s.updated = now
+            shipTable[u.mmsi] = s
+        }
+        if !shipUps.isEmpty || !shipTable.isEmpty {
+            shipTable = shipTable.filter { now.timeIntervalSince($0.value.updated) < 600 }
+            ships = shipTable.values.sorted { $0.updated > $1.updated }
+        }
+        if !msgs.isEmpty {
+            for m in msgs { messages.insert(DecodedMessage(time: now, tag: m.tag, text: m.text), at: 0) }
+            if messages.count > 500 { messages.removeLast(messages.count - 500) }
         }
     }
 
@@ -564,6 +722,93 @@ final class RadioEngine: ObservableObject {
         }
     }
 
+    /// Sweep a digital mode's band, briefly decode each carrier, and list the signals found
+    /// (with, for TETRA, whether the traffic is clear/unencrypted). Reuses the power sweep.
+    func scanDigital(_ m: Mode) {
+        guard !busy, let band = m.scanBand else { return }
+        let prevFreq = freq, prevMode = mode, prevMute = muted
+        muted = true
+        digitalStations = []
+        let res = 2_000.0
+        sweep(band.lo, band.hi, res: res, label: tr("Scanning…")) { bins, first, bin in
+            guard !bins.isEmpty else { self.busy = false; self.muted = prevMute; return }
+            let floor = Self.floorLevels(bins, window: Int(1_000_000 / bin))
+            // candidate carriers: actual measured peak frequencies (NOT grid-snapped —
+            // real channels seldom sit on a band-anchored raster, e.g. TETRA 391.085 MHz).
+            var peaks: [(f: Double, lvl: Double)] = []
+            for k in bins.indices where bins[k] - floor[k] > 12 {
+                let up = k == bins.endIndex - 1 || bins[k] >= bins[k + 1]
+                let dn = k == bins.startIndex || bins[k] >= bins[k - 1]
+                guard up && dn else { continue }   // local maximum
+                let pf: Double = first + (Double(k) + 0.5) * bin
+                let pl: Double = Double(bins[k] - floor[k])
+                peaks.append((f: pf, lvl: pl))
+            }
+            // merge peaks closer than ~0.6 channel, keeping the stronger; then round to 1 kHz
+            peaks.sort { $0.f < $1.f }
+            let minSpacing = band.step * 0.6
+            var merged: [(f: Double, lvl: Double)] = []
+            for p in peaks {
+                if let last = merged.last, p.f - last.f < minSpacing {
+                    if p.lvl > last.lvl { merged[merged.count - 1] = p }
+                } else {
+                    merged.append(p)
+                }
+            }
+            let lo = UInt32(band.lo), hi = UInt32(band.hi)
+            var cands: [UInt32] = []
+            for p in merged {
+                let hz = UInt32((p.f / 1_000).rounded() * 1_000)
+                if hz >= lo && hz <= hi { cands.append(hz) }
+                if cands.count >= 80 { break }
+            }
+            self.setMode(m)
+            self.busyText = trf("Checking %d carriers…", cands.count)
+            self.be.q.async {
+                guard let c = self.be.ctx else { DispatchQueue.main.async { self.busy = false; self.muted = prevMute }; return }
+                var found: [DigitalStation] = []
+                for (i, f) in cands.enumerated() {
+                    if self.be.cancel != 0 { break }
+                    sdr_tune(c, f)
+                    var title = "", detail = "", clear = false, any = false
+                    var t = 0
+                    while t < 40 && self.be.cancel == 0 {
+                        usleep(100_000); t += 1
+                        var items = [sdr_item](repeating: sdr_item(), count: 64)
+                        let n = items.withUnsafeMutableBufferPointer { Int(sdr_poll_items(c, $0.baseAddress, 64)) }
+                        for j in 0..<n {
+                            let tt = cString(items[j].title), tx = cString(items[j].text)
+                            if tt.isEmpty && tx.isEmpty { continue }
+                            any = true
+                            if !tt.isEmpty { title = tt }
+                            if !tx.isEmpty { detail = tx }
+                            let low = tx.lowercased()
+                            if low.contains("not encrypted") || low.contains("clear,") { clear = true }
+                        }
+                        if any && t > 18 { break }   // got an identity; move to the next carrier
+                    }
+                    if any {
+                        let st = DigitalStation(freq: f, title: title, detail: detail, clear: clear)
+                        found.append(st)
+                        DispatchQueue.main.async {
+                            self.digitalStations = found
+                            self.say(formatFreq(f) + (clear ? " — " + tr("clear, not encrypted") : (title.isEmpty ? "" : " " + title)))
+                        }
+                    }
+                    DispatchQueue.main.async { self.progress = Double(i + 1) / Double(max(cands.count, 1)) }
+                }
+                DispatchQueue.main.async {
+                    self.busy = false
+                    self.muted = prevMute
+                    self.digitalStations = found
+                    self.tune(prevFreq, mode: prevMode, announce: false)
+                    let clears = found.filter { $0.clear }.count
+                    self.say(trf("Found %d signals", found.count) + (clears > 0 ? ", " + trf("%d clear", clears) : ""))
+                }
+            }
+        }
+    }
+
     /// Scan everything the receiver can tune and list listenable stations.
     func scanAllBands(hf: Bool, vhfuhf: Bool, readRDS: Bool, threshold: Double) {
         guard !busy else { return }
@@ -581,7 +826,7 @@ final class RadioEngine: ObservableObject {
                 let f = first + (Double(pk) + 0.5) * bin
                 let width = Double(j - i) * bin
                 i = j + 1
-                if f < 500_000 || BandPlan.isSpur(f, width: width) { continue }
+                if f < 148_500 || BandPlan.isSpur(f, width: width) { continue }
                 let digital = BandPlan.isDigital(f) || width > 300_000
                 let ras = BandPlan.raster(f)
                 let snapped = digital ? f : (f / ras).rounded() * ras
@@ -677,7 +922,7 @@ final class RadioEngine: ObservableObject {
         }
     }
 
-    /// Seek: find the next station in the given direction across the whole tuning range (0.5–1766 MHz).
+    /// Seek: find the next station in the given direction across the whole tuning range (0.15–1766 MHz).
     func seek(_ dir: Int) {
         guard !busy else { return }
         let origin = Double(freq)
@@ -688,7 +933,7 @@ final class RadioEngine: ObservableObject {
     }
 
     private func seekWindow(from: Double, dir: Int, origin: Double, prevMute: Bool) {
-        let hfEdge = 30e6, minF = 500e3, maxF = 1_766e6
+        let hfEdge = 30e6, minF = 148.5e3, maxF = 1_766e6
         let isHF = dir > 0 ? from < hfEdge : from <= hfEdge
         let width = isHF ? 1.5e6 : 8e6
         var lo: Double, hi: Double
