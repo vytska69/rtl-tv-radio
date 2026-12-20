@@ -11,6 +11,11 @@ enum L10n {
     }
 
     static let lt: [String: String] = [
+        "No text on screen": "Ekrane teksto nėra",
+        "No picture": "Nėra vaizdo",
+        "Read text on screen": "Skaityti ekrano tekstą",
+        "Read screen text automatically": "Automatiškai skaityti ekrano tekstą",
+        "Reads new text that appears in the picture (adverts, captions, subtitles). Read it on demand with Command-E.": "Perskaito naują vaizde pasirodantį tekstą (reklamas, užrašus, subtitrus). Bet kada perskaityti galima su Command-E.",
         "RTL TV": "RTL TV",
         "Channels": "Kanalai",
         "All": "Visi",

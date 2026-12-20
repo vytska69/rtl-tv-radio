@@ -8,6 +8,8 @@ final class VideoSink: @unchecked Sendable {
     let layer = AVSampleBufferDisplayLayer()
     let previewLayer = AVSampleBufferDisplayLayer()
     var frames = 0
+    /// reads text shown in the picture
+    let text = ScreenTextReader()
 
     init() {
         layer.videoGravity = .resizeAspect
@@ -36,6 +38,7 @@ final class VideoSink: @unchecked Sendable {
         }
         if layer.status == .failed { layer.flush() }
         layer.enqueue(sb)
+        text.offer(pb)
         if previewLayer.superlayer != nil {
             if previewLayer.status == .failed { previewLayer.flush() }
             previewLayer.enqueue(sb)
@@ -43,6 +46,7 @@ final class VideoSink: @unchecked Sendable {
     }
 
     func clear() {
+        text.reset()
         DispatchQueue.main.async { self.layer.flushAndRemoveImage(); self.previewLayer.flushAndRemoveImage() }
     }
 }
@@ -147,6 +151,19 @@ final class TVEngine: ObservableObject {
     private var weakSince: Date?
     @Published var showScan = false
     @Published var showInfo = false
+    /// read new text in the picture aloud automatically (adverts, captions, subtitles)
+    @Published var autoReadText: Bool = UserDefaults.standard.bool(forKey: "autoReadText") {
+        didSet { UserDefaults.standard.set(autoReadText, forKey: "autoReadText"); _ = textHook; sink.text.setAuto(autoReadText) }
+    }
+    private lazy var textHook: Void = {
+        sink.text.speak = { [weak self] t in DispatchQueue.main.async { self?.say(t) } }
+        sink.text.noTextMessage = tr("No text on screen")
+        sink.text.noPictureMessage = tr("No picture")
+        sink.text.setAuto(autoReadText)
+        sink.text.warmUp()
+    }()
+    /// read the text that is in the picture right now
+    func readScreenText() { _ = textHook; sink.text.readNow() }
 
     let sink = VideoSink()
     private let be = Backend()
@@ -375,6 +392,7 @@ final class TVEngine: ObservableObject {
         if boosting && currentID != ch.id { be.boostCancel.pointee = 1 }
         if !preview { previewChannel = nil }
         currentID = ch.id
+        _ = textHook
         if !preview { defaults.set(ch.id, forKey: "lastChannel") }
         playState = .tuning
         tracks = []

@@ -59,6 +59,11 @@ struct TVCommands: Commands {
             Divider()
             Button(tr("Scan for channels")) { engine.showScan = true }
                 .keyboardShortcut("k", modifiers: .command)
+            Divider()
+            Button(tr("Read text on screen")) { engine.readScreenText() }
+                .keyboardShortcut("e", modifiers: .command)
+            Toggle(tr("Read screen text automatically"), isOn: $engine.autoReadText)
+                .keyboardShortcut("e", modifiers: [.command, .option])
         }
         CommandMenu(tr("Playback")) {
             Button(engine.recordingURL == nil ? tr("Record") : tr("Stop recording")) { engine.toggleRecording() }

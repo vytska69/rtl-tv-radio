@@ -32,6 +32,8 @@ struct GeneralSettings: View {
             Toggle(tr("Start with the last watched channel"), isOn: $startLast)
             TextField(tr("Preferred audio language (ISO 639-2, e.g. lit, eng)"), text: $audioLanguage)
             Toggle(tr("Show subtitles by default"), isOn: $subtitles)
+            Toggle(tr("Read screen text automatically"), isOn: $engine.autoReadText)
+                .help(tr("Reads new text that appears in the picture (adverts, captions, subtitles). Read it on demand with Command-E."))
             Toggle(tr("Deinterlace (smoother motion)"), isOn: $deinterlace)
                 .onChange(of: deinterlace) { _, v in engine.setDeinterlace(v) }
             HStack {
