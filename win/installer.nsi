@@ -4,7 +4,9 @@ Unicode true
 !include "x64.nsh"
 
 !define APPNAME "RTL TV"
-!define VERSION "1.1"
+!ifndef VERSION
+  !define VERSION "2.0"
+!endif
 Name "${APPNAME} ${VERSION}"
 OutFile "..\dist\RTL-TV-Setup-${VERSION}.exe"
 InstallDir "$PROGRAMFILES64\${APPNAME}"
