@@ -1,5 +1,5 @@
 /*
- * digital - narrowband digital decoders (POCSAG, FLEX, AIS, APRS, ACARS, ISM). GPL-2.0-or-later
+ * digital - narrowband digital decoders (POCSAG, FLEX, AIS, APRS, ACARS, ISM). GPL-3.0-or-later
  *
  * Input: complex baseband at DIG_FS = 240 kHz, centred on the tuned frequency.
  *   POCSAG : channel at DC. /10 -> 24 kHz, FM discriminator, adaptive 512/1200/2400
@@ -12,7 +12,10 @@
 #include "ism433.h"
 #include "pager_flex.h"
 #include "tetra.h"
+#include "dmr.h"
+#include "rs41.h"
 #include "tetraaudio.h"
+#include "tetravoice_cfg.h"
 #include "lrpt.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -688,6 +691,8 @@ struct digital {
 	dig_audio_cb acb;        /* host audio sink */
 	void *auser;
 	lrpt *lrpt;
+	dmr *dmr;
+	rs41 *rs41;
 };
 
 #ifdef TETRA_VOICE
@@ -699,6 +704,13 @@ static void dig_tetra_pcm(void *user, const int16_t *pcm, int n)
 	if (d && d->acb) d->acb(d->auser, pcm, n, 8000);
 }
 #endif
+
+/* DMR clear speech (mbelib) -> host audio sink, 8 kHz mono */
+static void dig_dmr_pcm(void *user, const int16_t *pcm, int n)
+{
+	digital *d = user;
+	if (d && d->acb) d->acb(d->auser, pcm, n, 8000);
+}
 
 digital *dig_new(int mode, uint32_t freq)
 {
@@ -748,6 +760,13 @@ digital *dig_new(int mode, uint32_t freq)
 	case SDR_LRPT:
 		d->lrpt = lrpt_new(freq, DIG_FS);
 		break;
+	case SDR_DMR:
+		d->dmr = dmr_new(freq, DIG_FS);
+		if (d->dmr) dmr_set_pcm_cb(d->dmr, dig_dmr_pcm, d);
+		break;
+	case SDR_SONDE:
+		d->rs41 = rs41_new(freq, DIG_FS);
+		break;
 	case SDR_ISM:
 		d->ism = ism_new(freq);
 		d->r433 = ism433_new(freq, DIG_FS);
@@ -786,6 +805,8 @@ void dig_free(digital *d)
 	if (d->ta) tetra_audio_free(d->ta);
 #endif
 	if (d->lrpt) lrpt_free(d->lrpt);
+	if (d->dmr) dmr_free(d->dmr);
+	if (d->rs41) rs41_free(d->rs41);
 	if (d->flex) flex_free(d->flex);
 	free(d);
 }
@@ -823,6 +844,12 @@ void dig_process(digital *d, const float *iq, int n, dig_emit emit, void *user)
 			break;
 		case SDR_LRPT:
 			if (d->lrpt) lrpt_sample(d->lrpt, x, emit, user);
+			break;
+		case SDR_DMR:
+			if (d->dmr) dmr_sample(d->dmr, x, emit, user);
+			break;
+		case SDR_SONDE:
+			if (d->rs41) rs41_sample(d->rs41, x, emit, user);
 			break;
 		case SDR_ISM:
 			d->ism_emit = emit; d->ism_user = user;

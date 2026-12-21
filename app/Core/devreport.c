@@ -1,6 +1,6 @@
 /*
  * devreport - full diagnostic report of connected USB / RTL-SDR devices, so support for
- * unknown dongles can be added. GPL-2.0-or-later
+ * unknown dongles can be added. GPL-3.0-or-later
  */
 #include "devreport.h"
 #include <stdio.h>

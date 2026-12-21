@@ -13,10 +13,11 @@ cp -R "$APP" "$DIST/"
 python3 -I ../app/scripts/bundle_dylibs.py "$DIST/RTL Radio.app"
 codesign --force --deep --sign - "$DIST/RTL Radio.app"
 codesign --verify --deep "$DIST/RTL Radio.app" && echo "signature ok"
-(cd "$DIST" && rm -f RTL-Radio-1.0-macOS-arm64.zip && ditto -c -k --sequesterRsrc --keepParent "RTL Radio.app" "RTL-Radio-1.0-macOS-arm64.zip")
+VER=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$DIST/RTL Radio.app/Contents/Info.plist")
+(cd "$DIST" && rm -f "RTL-Radio-$VER-macOS-arm64.zip" && ditto -c -k --sequesterRsrc --keepParent "RTL Radio.app" "RTL-Radio-$VER-macOS-arm64.zip")
 STAGE=$(mktemp -d)
 cp -R "$DIST/RTL Radio.app" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -quiet -volname "RTL Radio" -srcfolder "$STAGE" -ov -format UDZO "$DIST/RTL-Radio-1.0-macOS-arm64.dmg"
+hdiutil create -quiet -volname "RTL Radio" -srcfolder "$STAGE" -ov -format UDZO "$DIST/RTL-Radio-$VER-macOS-arm64.dmg"
 rm -rf "$STAGE"
 ls -la "$DIST"/RTL-Radio-*

@@ -1,5 +1,5 @@
 /*
- * adsb - 1090 MHz Mode S / ADS-B decoder. See adsb.h. GPL-2.0-or-later
+ * adsb - 1090 MHz Mode S / ADS-B decoder. See adsb.h. GPL-3.0-or-later
  */
 #include "adsb.h"
 #include <stdio.h>

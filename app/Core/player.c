@@ -2,7 +2,7 @@
  * player - plays a single-program MPEG-TS fed from memory.
  * FFmpeg demux/decode (+ bwdif deinterlace, DVB subtitles), CoreAudio output,
  * video frames delivered as BGRA CVPixelBuffers when due (audio master clock).
- * GPL-2.0-or-later
+ * GPL-3.0-or-later
  */
 #include "player.h"
 #include <stdio.h>
@@ -1038,6 +1038,7 @@ static void *demux_main(void *a)
 	AVPacket *pkt = av_packet_alloc();
 	int cur_sub = -1;
 	unsigned nstreams = p->fmt->nb_streams;
+	int naudio_usable = -1;
 	while (!p->abort) {
 		int r = av_read_frame(p->fmt, pkt);
 		if (r < 0) {
@@ -1048,6 +1049,24 @@ static void *demux_main(void *a)
 			nstreams = p->fmt->nb_streams;
 			collect_tracks(p);
 			emit(p, PLAYER_EV_STREAMS);
+		}
+		/* A second audio PID (another language, audio description) is listed in the PMT from the
+		 * start, so nb_streams never changes, but it carries no codec parameters until its first
+		 * packets arrive — collect_tracks() skips param-less audio, so it would never show up and
+		 * the track menu would stay disabled. Re-collect whenever the count of audio streams that
+		 * now have usable parameters changes. */
+		{
+			int usable = 0;
+			for (unsigned i = 0; i < p->fmt->nb_streams; i++) {
+				AVCodecParameters *cp = p->fmt->streams[i]->codecpar;
+				if (cp->codec_type == AVMEDIA_TYPE_AUDIO && cp->sample_rate > 0 && cp->ch_layout.nb_channels > 0)
+					usable++;
+			}
+			if (usable != naudio_usable) {
+				naudio_usable = usable;
+				collect_tracks(p);
+				emit(p, PLAYER_EV_STREAMS);
+			}
 		}
 		int si = pkt->stream_index;
 		if (si == p->vidx) {

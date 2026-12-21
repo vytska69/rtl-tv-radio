@@ -37,6 +37,8 @@ final class RadioEngine: ObservableObject {
     @Published var autoNotch: Bool = UserDefaults.standard.bool(forKey: "anfOn") { didSet { UserDefaults.standard.set(autoNotch, forKey: "anfOn"); applyDSP() } }
     @Published var fmEQ: Bool = UserDefaults.standard.object(forKey: "fmEQ") as? Bool ?? true { didSet { UserDefaults.standard.set(fmEQ, forKey: "fmEQ"); applyDSP() } }
     @Published var fmIMS: Bool = UserDefaults.standard.object(forKey: "fmIMS") as? Bool ?? true { didSet { UserDefaults.standard.set(fmIMS, forKey: "fmIMS"); applyDSP() } }
+    /// FM hiss reduction: 0 off, 1 normal, 2 strong (quality-driven stereo blend, high blend, high-cut)
+    @Published var fmHiss: Int = UserDefaults.standard.object(forKey: "fmHiss") as? Int ?? 1 { didSet { UserDefaults.standard.set(fmHiss, forKey: "fmHiss"); applyDSP() } }
     @Published var softMute: Bool = UserDefaults.standard.bool(forKey: "softMute") { didSet { UserDefaults.standard.set(softMute, forKey: "softMute"); applyDSP() } }
     @Published var adaptiveFM: Bool = UserDefaults.standard.object(forKey: "adaptiveFM") as? Bool ?? true { didSet { UserDefaults.standard.set(adaptiveFM, forKey: "adaptiveFM"); applyDSP() } }
     /// Fast-changing values live in a separate model so only the small views that show them redraw
@@ -58,6 +60,7 @@ final class RadioEngine: ObservableObject {
     @Published var sweepBin = 1.0
     @Published var signals: [Signal] = []
     @Published var digitalStations: [DigitalStation] = []
+    @Published var lteCells: [LteCellInfo] = []      // LTE cell scanner table (mode .lte)
     @Published var memories: [Memory] = []
     @Published var stations: [Station] = []
     @Published var aircraft: [Aircraft] = []
@@ -65,6 +68,9 @@ final class RadioEngine: ObservableObject {
     @Published var messages: [DecodedMessage] = []   // POCSAG pages etc. (newest first)
     @Published var sensors: [Sensor] = []
     @Published var satImages: [SatImage] = []
+    @Published var dab = DABLive()                  // DAB: live state of the tuned block
+    @Published var dabEnsembles: [DABEnsemble] = [] // DAB: blocks found by the Band III scan
+    private var dabDLSSpoken = ""
     var satState = SatelliteState()
     private var satTick = 0
     private var sensorTable: [String: Sensor] = [:]
@@ -84,6 +90,8 @@ final class RadioEngine: ObservableObject {
 
     var announce: Bool { UserDefaults.standard.object(forKey: "announce") as? Bool ?? true }
     var announceRT: Bool { UserDefaults.standard.bool(forKey: "announceRT") }
+    /// Read the DAB "now playing" text (dynamic label) aloud when it changes. On by default.
+    var announceDLS: Bool { UserDefaults.standard.object(forKey: "announceDLS") as? Bool ?? true }
 
     private var supportDir: URL {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("RTL Radio")
@@ -122,6 +130,8 @@ final class RadioEngine: ObservableObject {
            let m = try? JSONDecoder().decode([Memory].self, from: d) { memories = m }
         if let d = try? Data(contentsOf: supportDir.appendingPathComponent("fm.json")),
            let m = try? JSONDecoder().decode([FMStation].self, from: d) { fmStations = m }
+        if let d = try? Data(contentsOf: supportDir.appendingPathComponent("dab.json")),
+           let m = try? JSONDecoder().decode([DABEnsemble].self, from: d) { dabEnsembles = m }
         open()
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.poll() }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
@@ -215,12 +225,13 @@ final class RadioEngine: ObservableObject {
     func applyDeemph() { let d = UserDefaults.standard.object(forKey: "deemph") as? Int ?? 50; be.q.async { if let c = self.be.ctx { sdr_set_deemphasis(c, Int32(d)) } } }
 
     func applyDSP() {
-        let nr = nrLevel, nb = noiseBlanker, sam = syncAM, sb = amSideband, anf = autoNotch, afm = adaptiveFM, eq = fmEQ, ims = fmIMS, sm = softMute
+        let nr = nrLevel, nb = noiseBlanker, sam = syncAM, sb = amSideband, anf = autoNotch, afm = adaptiveFM, eq = fmEQ, ims = fmIMS, sm = softMute, hiss = fmHiss
         be.q.async {
             guard let c = self.be.ctx else { return }
             sdr_set_fm_eq(c, eq ? 1 : 0)
             sdr_set_fm_ims(c, ims ? 1 : 0)
             sdr_set_softmute(c, sm ? 1 : 0)
+            sdr_set_fm_hiss(c, Int32(hiss))
             sdr_set_noise_reduction(c, Int32(nr))
             sdr_set_noise_blanker(c, nb ? 1 : 0)
             sdr_set_sync_am(c, sam ? 1 : 0)
@@ -301,6 +312,7 @@ final class RadioEngine: ObservableObject {
             // station is far too low (e.g. TETRA won't decode at 20 dB), so always run them
             // on automatic gain
             if UserDefaults.standard.object(forKey: "gainAuto") as? Bool != true {
+                UserDefaults.standard.set(true, forKey: "gainManualBeforeDecoder")   // restored when leaving the decoder
                 UserDefaults.standard.set(true, forKey: "gainAuto")
                 applyGain()
             }
@@ -316,6 +328,10 @@ final class RadioEngine: ObservableObject {
                 // band — drop into the band so the right demodulation has something to chew on
                 tune(UInt32(sb.lo), announce: false)
             }
+        } else if UserDefaults.standard.bool(forKey: "gainManualBeforeDecoder") {
+            UserDefaults.standard.removeObject(forKey: "gainManualBeforeDecoder")
+            UserDefaults.standard.set(false, forKey: "gainAuto")
+            applyGain()
         }
     }
 
@@ -328,6 +344,7 @@ final class RadioEngine: ObservableObject {
             d.set(bandwidth, forKey: "analogBW"); d.set(step, forKey: "analogStep")
         }
         if mode != m { setMode(m) }
+        if m == .dab { startDAB() }
     }
 
     /// Leave a decoder page: back to the station that was playing before.
@@ -361,10 +378,183 @@ final class RadioEngine: ObservableObject {
         if m == .wfm { setStep(100_000) } else if f < 1_800_000 { setStep(9_000) } else if f < 30_000_000 { setStep(5_000) } else if step > 25_000 { setStep(12_500) }
     }
 
+    // MARK: DAB / DAB+
+
+    /// Entering DAB: go back to the last service, else the first one found by a scan, else scan.
+    private func startDAB() {
+        let d = UserDefaults.standard
+        let f = UInt32(d.integer(forKey: "dabFreq")), sid = UInt32(d.integer(forKey: "dabSid"))
+        if f > 0 {
+            dab = DABLive(); dab.selected = sid
+            tune(f, announce: false)
+            be.q.async { if let c = self.be.ctx { sdr_dab_select(c, sid) } }
+        } else if let s = dabEnsembles.first?.services.first {
+            playDAB(s)
+        } else {
+            scanDAB()
+        }
+    }
+
+    /// Play one DAB service: tune its block (if needed) and pick it in the multiplex.
+    func playDAB(_ s: DABService) {
+        if mode != .dab {
+            // remember the analog station like enterDecoder does, without its auto-start
+            if !mode.isDecoder {
+                let d = UserDefaults.standard
+                d.set(Int(freq), forKey: "analogFreq"); d.set(mode.rawValue, forKey: "analogMode")
+                d.set(bandwidth, forKey: "analogBW"); d.set(step, forKey: "analogStep")
+            }
+            setMode(.dab)
+        }
+        UserDefaults.standard.set(Int(s.freq), forKey: "dabFreq")
+        UserDefaults.standard.set(Int(s.sid), forKey: "dabSid")
+        dab.selected = s.sid
+        dab.dls = ""
+        dabDLSSpoken = ""
+        if freq != s.freq { dab.services = []; dab.ensemble = ""; tune(s.freq, announce: false) }
+        let sid = s.sid
+        be.q.async { if let c = self.be.ctx { sdr_dab_select(c, sid) } }
+        if announce { say(s.label) }
+    }
+
+    /// Next / previous service in the current list (keyboard and VoiceOver actions).
+    func stepDAB(_ dir: Int) {
+        let all = dab.services.isEmpty ? dabEnsembles.flatMap { $0.services } : dab.services
+        guard !all.isEmpty else { return }
+        let i = all.firstIndex { $0.sid == dab.selected } ?? -1
+        playDAB(all[(i + dir + all.count) % all.count])
+    }
+
+    private func readDABServices(_ c: OpaquePointer, freq: UInt32, block: String) -> [DABService] {
+        var arr = [dab_service](repeating: dab_service(), count: Int(DAB_MAX_SERVICES))
+        let n = arr.withUnsafeMutableBufferPointer { Int(sdr_dab_services(c, $0.baseAddress, Int32(DAB_MAX_SERVICES))) }
+        return (0..<n).map { i in
+            let a = arr[i]
+            return DABService(sid: a.sid, label: cString(a.label), shortLabel: cString(a.short_label), bitrate: Int(a.bitrate),
+                              dabPlus: a.dabplus == 1, freq: freq, block: block)
+        }
+    }
+
+    private static func dabBlock(_ f: UInt32) -> String {
+        for i in 0..<Int(dab_channel_count()) where dab_channel_freq(Int32(i)) == f { return String(cString: dab_channel_name(Int32(i))) }
+        return formatFreq(f)
+    }
+
+    /// backend queue: live DAB state; speaks a new dynamic label
+    /// LTE cell table from the core (broadcast information only).
+    static func readLteCells(_ c: OpaquePointer) -> [LteCellInfo] {
+        var raw = [lte_cell](repeating: lte_cell(), count: 16)
+        let n = raw.withUnsafeMutableBufferPointer { Int(sdr_lte_cells(c, $0.baseAddress, 16)) }
+        return raw.prefix(n).map {
+            LteCellInfo(pci: Int($0.pci), earfcn: Int($0.earfcn), band: Int($0.band), freq: $0.freq_hz,
+                        bwMHz: $0.bw_mhz, ports: Int($0.ports), sfn: Int($0.sfn), mib: $0.mib_ok != 0,
+                        rsrp: $0.rsrp_dbfs, rsrq: $0.rsrq_db, sinr: $0.sinr_db)
+        }
+    }
+
+    /// Short description of an LTE cell, also what VoiceOver reads.
+    static func lteCellText(_ l: LteCellInfo) -> (title: String, detail: String) {
+        let title = trf("Cell %d", l.pci) + ", " + trf("band %d", l.band) + ", " + String(format: "%.1f MHz", l.freq / 1e6)
+        var d: [String] = []
+        if l.mib {
+            d.append(trf("%.0f MHz wide", l.bwMHz))
+            d.append(trf("%d transmit antennas", l.ports))
+        } else {
+            d.append(tr("cell number only, details not decoded yet"))
+        }
+        d.append(trf("signal quality RSRQ %.0f dB", l.rsrq))
+        d.append(trf("SINR %.0f dB", l.sinr))
+        d.append(trf("level %.0f dB below full scale", -l.rsrp))
+        d.append("EARFCN \(l.earfcn)")
+        return (title, d.joined(separator: ", "))
+    }
+
+    private func pollDAB(_ c: OpaquePointer) {
+        var st = dab_status()
+        guard sdr_dab_status(c, &st) != 0 else { return }
+        let f = sdr_freq(c)
+        var live = DABLive()
+        live.sync = Int(st.sync)
+        live.ensemble = cString(st.ensemble)
+        live.services = readDABServices(c, freq: f, block: Self.dabBlock(f))
+        live.selected = st.sel_sid
+        live.dls = cString(st.dls)
+        live.audio = cString(st.audio_desc)
+        live.quality = st.au_total > 0 ? Int((100.0 * Double(st.au_ok) / Double(st.au_total)).rounded()) : 0
+        live.snr = st.snr_db.rounded()
+        DispatchQueue.main.async {
+            if live.selected == 0 { live.selected = self.dab.selected }   // chosen, not yet found in the multiplex
+            if live != self.dab { self.dab = live }
+            if !live.dls.isEmpty && live.dls != self.dabDLSSpoken {
+                self.dabDLSSpoken = live.dls
+                if self.announceDLS { self.say(live.dls) }
+            }
+        }
+    }
+
+    /// Band III scan: tune every block 5A-13F, keep the ones carrying an ensemble, list their services.
+    func scanDAB() {
+        guard !busy else { return }
+        if mode != .dab { setMode(.dab) }
+        busy = true; progress = 0; busyText = tr("Scanning DAB blocks…")
+        be.cancel = 0
+        let prevMute = muted
+        muted = true
+        let total = Int(dab_channel_count())
+        be.q.async {
+            guard let c = self.be.ctx else { DispatchQueue.main.async { self.busy = false; self.muted = prevMute }; return }
+            sdr_dab_select(c, 0)
+            var found: [DABEnsemble] = []
+            for i in 0..<total {
+                if self.be.cancel != 0 { break }
+                let f = dab_channel_freq(Int32(i)), name = String(cString: dab_channel_name(Int32(i)))
+                sdr_tune(c, f)
+                var st = dab_status()
+                var t = 0
+                // up to 1.2 s for OFDM sync (the first 250 ms are old-block IQ being dropped)
+                while t < 12 && self.be.cancel == 0 { usleep(100_000); t += 1; sdr_dab_status(c, &st); if st.sync >= 1 { break } }
+                if st.sync >= 1 {
+                    // the ensemble data: wait until every service has its label and the list is stable for 1 s (max 6 s)
+                    var lastCount = -1, stable = 0
+                    var svcs: [DABService] = []
+                    while t < 72 && self.be.cancel == 0 {
+                        usleep(100_000); t += 1
+                        sdr_dab_status(c, &st)
+                        svcs = self.readDABServices(c, freq: f, block: name)
+                        let labelled = svcs.allSatisfy { $0.label != String(format: "%04X", $0.sid) }
+                        if svcs.count == lastCount && !svcs.isEmpty && labelled && st.ensemble.0 != 0 { stable += 1; if stable >= 10 { break } }
+                        else { stable = 0; lastCount = svcs.count }
+                    }
+                    if !svcs.isEmpty {
+                        let e = DABEnsemble(block: name, freq: f, label: cString(st.ensemble), eid: st.eid, services: svcs)
+                        found.append(e)
+                        let snapshot = found
+                        DispatchQueue.main.async {
+                            self.dabEnsembles = snapshot
+                            self.say(trf("%@: %@, %d programmes", name, e.label, svcs.count))
+                        }
+                    }
+                }
+                DispatchQueue.main.async { self.progress = Double(i + 1) / Double(total) }
+            }
+            DispatchQueue.main.async {
+                self.busy = false
+                self.muted = prevMute
+                if !found.isEmpty || self.dabEnsembles.isEmpty {
+                    self.dabEnsembles = found
+                    if let d = try? JSONEncoder().encode(found) { try? d.write(to: self.supportDir.appendingPathComponent("dab.json")) }
+                }
+                self.say(found.isEmpty ? tr("No DAB ensembles found") : trf("Found %d DAB ensembles", found.count))
+                if let s = found.first?.services.first { self.playDAB(s) }
+            }
+        }
+    }
+
     // MARK: polling
 
     private func poll() {
         let decoding = mode.isDecoder
+        let dabOn = mode == .dab
         let lrptOn = mode == .lrpt
         satTick += 1
         let satDue = lrptOn && satTick % 4 == 0
@@ -393,11 +583,20 @@ final class RadioEngine: ObservableObject {
                         let name = cString(it.title)
                         sens.append(SensorUpdate(key: "\(name)#\(it.id)", name: name, reading: cString(it.text), temp: it.v1, hum: it.v2))
                         msgs.append(MsgUpdate(tag: name, text: cString(it.text)))
+                    case Int(SDR_IT_CELL) where (it.flags >> 8) & 15 == 4:
+                        break   // LTE: the page reads the whole cell table with sdr_lte_cells below
+                    case Int(SDR_IT_CELL):
+                        msgs.append(MsgUpdate(tag: cString(it.title), text: GSMCell.describe(cString(it.text))))
                     default:   // SDR_IT_PAGER / SDR_IT_LOG
                         msgs.append(MsgUpdate(tag: cString(it.title), text: cString(it.text)))
                     }
                 }
                 if satDue { self.pollSatellite(c) }
+                if dabOn { self.pollDAB(c) }
+                if self.mode == .lte {
+                    let cells = Self.readLteCells(c)
+                    DispatchQueue.main.async { if cells != self.lteCells { self.lteCells = cells } }
+                }
                 if !ups.isEmpty || !self.acTable.isEmpty || !ships.isEmpty || !self.shipTable.isEmpty || !msgs.isEmpty {
                     DispatchQueue.main.async { self.mergeDecoded(ups, ships, msgs, sens) }
                 }
@@ -424,7 +623,8 @@ final class RadioEngine: ObservableObject {
             let n = sdr_get_spectrum(c, &sp, 512, nil)
             let fmbw = Int(sdr_fm_bandwidth(c))
             let st = RadioStatus(level: s.level_db, snr: s.snr_db, stereo: s.stereo != 0, squelchOpen: s.squelch_open != 0, overload: s.overload != 0,
-                                 multipath: s.multipath, usn: s.usn, offsetKHz: s.offset_khz)
+                                 multipath: s.multipath, usn: s.usn, offsetKHz: s.offset_khz,
+                                 audioQ: s.audio_q.rounded(), stereoPct: (s.stereo_pct / 5).rounded() * 5)
             var info = RDSInfo()
             info.synced = r.synced != 0
             info.pi = r.pi
@@ -523,6 +723,14 @@ final class RadioEngine: ObservableObject {
     }
 
     func statusText() -> String {
+        if mode == .dab {
+            var p = ["DAB+ " + Self.dabBlock(freq)]
+            if !dab.ensemble.isEmpty { p.append(dab.ensemble) }
+            if let s = dab.services.first(where: { $0.sid == dab.selected }) { p.append(s.label) }
+            p.append(dab.sync == 0 ? tr("no signal") : trf("signal %@ dB", String(format: "%.0f", dab.snr)))
+            if !dab.dls.isEmpty { p.append(dab.dls) }
+            return p.joined(separator: ", ")
+        }
         var parts = [formatFreq(freq) + " " + mode.label]
         if mode == .wfm {
             if !rds.ps.isEmpty { parts.append(rds.ps) }
@@ -663,6 +871,98 @@ final class RadioEngine: ObservableObject {
         return out
     }
 
+    /// Mobile-network presence scan (no call content): sweeps the cellular downlink bands the
+    /// RTL-SDR V4 can reach and labels each carrier by its measured width — GSM (200 kHz),
+    /// UMTS (5 MHz) or LTE (1.4-20 MHz OFDM). Only operator/technology presence, never traffic.
+    func scanMobile() {
+        guard !busy else { return }
+        let prevFreq = freq, prevMode = mode, prevMute = muted
+        muted = true
+        sweep(758e6, 960e6, res: 15_000, label: tr("Scanning mobile networks…")) { bins, first, bin in
+            self.muted = prevMute
+            self.busy = false
+            self.sweepBins = bins
+            self.sweepStart = first
+            self.sweepBin = bin
+            self.stations = Self.detectMobile(bins, first: first, bin: bin)
+            self.tune(prevFreq, mode: prevMode, announce: false)
+            self.say(trf("Found %d mobile carriers", self.stations.count))
+        }
+    }
+
+    /// Cellular downlink sub-bands in reach of the RTL-SDR V4 (<=1766 MHz).
+    private static func mobileBand(_ mhz: Double) -> String? {
+        switch mhz {
+        case 758...788:  return tr("700 MHz (LTE band 28 / 5G n28)")
+        case 791...821:  return tr("LTE 800 (band 20)")
+        case 925...960:  return tr("900 MHz (GSM 900 / LTE band 8)")
+        default:         return nil
+        }
+    }
+
+    /// Describe an occupied block by its width alone (no demodulation). Honest about the limit:
+    /// a narrow 200 kHz hump is a GSM carrier; a wide flat block is LTE/UMTS; in between the
+    /// power sweep cannot tell GSM-packed from a data carrier without IQ analysis.
+    private static func mobileTech(_ widthHz: Double) -> String {
+        let mhz = widthHz / 1e6
+        if widthHz < 300_000 { return tr("GSM carrier (~200 kHz)") }
+        if mhz < 2.5 { return trf("%.0f kHz block (GSM carriers or UMTS)", widthHz / 1e3) }
+        return trf("%.1f MHz block (LTE / UMTS data)", mhz)
+    }
+
+    /// Occupied blocks at least 1.4 MHz wide over a 758-960 MHz sweep, against one floor for the whole sweep.
+    static func wideBlocks(_ bins: [Float], first: Double, bin: Double) -> [(lo: Double, hi: Double, level: Double)] {
+        guard bins.count > 8 else { return [] }
+        let srt = bins.sorted()
+        let floor = srt[srt.count / 4], thr: Float = 8
+        let bridge = max(1, Int(250_000 / bin))
+        var out: [(lo: Double, hi: Double, level: Double)] = []
+        var i = 0
+        while i < bins.count {
+            if bins[i] - floor <= thr { i += 1; continue }
+            var j = i, k = i, gap = 0
+            var sum: Float = 0, n: Float = 0
+            while k < bins.count {
+                if bins[k] - floor > thr { j = k; gap = 0; sum += bins[k] - floor; n += 1 } else { gap += 1; if gap > bridge { break } }
+                k += 1
+            }
+            let lo = first + Double(i) * bin, hi = first + Double(j + 1) * bin
+            if hi - lo >= 1_400_000 && mobileBand((lo + hi) / 2e6) != nil { out.append((lo, hi, Double(sum / max(1, n)))) }
+            i = k + 1
+        }
+        return out
+    }
+
+    static func detectMobile(_ bins: [Float], first: Double, bin: Double, floorWindowHz: Double = 2_000_000, minWidthHz: Double = 0) -> [Station] {
+        guard bins.count > 8 else { return [] }
+        let floor = floorLevels(bins, window: Int(floorWindowHz / bin))
+        let thr: Float = 8
+        // Bridge gaps up to ~250 kHz: a flat LTE/UMTS block stays whole, while separate GSM
+        // carriers (200 kHz with nulls between them) stay apart.
+        let bridge = max(1, Int(250_000 / bin))
+        var out: [Station] = []
+        var i = 0
+        while i < bins.count {
+            if bins[i] - floor[i] <= thr { i += 1; continue }
+            var j = i, pk = i, gap = 0, k = i
+            while k < bins.count {
+                if bins[k] - floor[k] > thr { if bins[k] > bins[pk] { pk = k }; j = k; gap = 0 }
+                else { gap += 1; if gap > bridge { break } }
+                k += 1
+            }
+            let width = Double(j - i + 1) * bin
+            // wide blocks: centre of the block; narrow carriers: the peak bin
+            let fc = width > 1_000_000 ? first + (Double(i + j) / 2 + 0.5) * bin : first + (Double(pk) + 0.5) * bin
+            if let band = mobileBand(fc / 1e6), width >= minWidthHz {
+                let tech = mobileTech(width)
+                out.append(Station(freq: UInt32(max(0, fc.rounded())), mode: .nfm, band: band + " · " + tech,
+                                   level: Double(bins[pk] - floor[pk]), name: tech, listenable: false))
+            }
+            i = k + 1
+        }
+        return out
+    }
+
     /// FM band scan with RDS station names.
     func scanFM() {
         let prevFreq = freq, prevMode = mode
@@ -724,14 +1024,92 @@ final class RadioEngine: ObservableObject {
 
     /// Sweep a digital mode's band, briefly decode each carrier, and list the signals found
     /// (with, for TETRA, whether the traffic is clear/unencrypted). Reuses the power sweep.
+    /// Scan for this decoder's signals: sweep its band for carriers (and/or take its known fixed channels),
+    /// then tune each one, let the decoder listen, and list everything found. Carriers that gave no data
+    /// are listed too (marked), so any of them can still be picked.
     func scanDigital(_ m: Mode) {
-        guard !busy, let band = m.scanBand else { return }
+        guard !busy, m.canScan else { return }
         let prevFreq = freq, prevMode = mode, prevMute = muted
         muted = true
         digitalStations = []
+        guard let band = m.scanBand else {
+            busy = true; progress = 0; busyText = tr("Scanning…")
+            checkCarriers(m.scanChannels.map { ($0, 0.0) }, m, prevFreq: prevFreq, prevMode: prevMode, prevMute: prevMute)
+            return
+        }
+        if m == .lte {
+            // LTE carriers are 5-20 MHz blocks: find them with the mobile-band power sweep, then let
+            // the cell scanner check each block centre (snapped to the 100 kHz raster; the decoder
+            // itself also tries +-100 kHz).
+            sweep(758e6, 960e6, res: 15_000, label: tr("Scanning LTE carriers…")) { bins, first, bin in
+                guard !bins.isEmpty else { self.busy = false; self.muted = prevMute; return }
+                // one floor for the whole 758-960 MHz sweep: band 20 is wall-to-wall LTE, so any local
+                // window would take the blocks themselves as the noise floor
+                var cands: [(UInt32, Double)] = []
+                for b in Self.wideBlocks(bins, first: first, bin: bin) {
+                    // carriers of one operator sit edge to edge (band 20 is 3 x 10 MHz wall to wall):
+                    // split a wide block into ~10 MHz pieces and try each piece's centre
+                    let w = b.hi - b.lo
+                    let pieces = w > 12_000_000 ? max(1, Int((w / 10_000_000).rounded())) : 1
+                    for k in 0..<pieces {
+                        let c = b.lo + w * (Double(k) + 0.5) / Double(pieces)
+                        let f = UInt32((c / 100_000).rounded() * 100_000)
+                        if !cands.contains(where: { $0.0 == f }) { cands.append((f, b.level)) }
+                    }
+                }
+                self.checkCarriers(cands, m, prevFreq: prevFreq, prevMode: prevMode, prevMute: prevMute)
+            }
+            return
+        }
+        if m == .gsm {
+            // GSM: step the LO over 925-960 MHz and keep only carriers that send FCCH bursts (BCCH
+            // carriers, one per cell); traffic carriers would only waste the identity dwell
+            busy = true; progress = 0; busyText = tr("Looking for GSM base stations…")
+            be.cancel = 0
+            let unmanaged = Unmanaged.passUnretained(self).toOpaque()
+            be.q.async {
+                guard let c = self.be.ctx else { DispatchQueue.main.async { self.busy = false; self.muted = prevMute }; return }
+                var hits = [sdr_gsm_hit](repeating: sdr_gsm_hit(), count: 64)
+                let n = hits.withUnsafeMutableBufferPointer { buf in
+                    Int(sdr_scan_gsm(c, buf.baseAddress, 64, self.be.cancelPtr, { frac, user in
+                        guard let user else { return }
+                        let e = Unmanaged<RadioEngine>.fromOpaque(user).takeUnretainedValue()
+                        DispatchQueue.main.async { e.progress = frac }
+                    }, unmanaged))
+                }
+                // level as dB over -60 dBFS so it stays positive (checkCarriers treats <= 0 as "fixed channel")
+                let cands = hits.prefix(n).map { ($0.freq, max(1.0, Double($0.level_db) + 60)) }
+                DispatchQueue.main.async {
+                    if cands.isEmpty || self.be.cancel != 0 {
+                        self.busy = false; self.muted = prevMute
+                        self.say(trf("Found %d signals", 0))
+                        return
+                    }
+                    self.checkCarriers(cands.sorted { $0.0 < $1.0 }, m, prevFreq: prevFreq, prevMode: prevMode, prevMute: prevMute)   // tune each, read SI3/SI4
+                }
+            }
+            return
+        }
+        // most modes sweep one band; TETRA also has commercial networks at 410-430 and 450-470 MHz
+        let bands = [(band.lo, band.hi)] + m.extraScanBands
+        sweepBands(bands, step: band.step, m, acc: []) { cands in
+            guard let cands else { self.busy = false; self.muted = prevMute; return }
+            var all = cands
+            for ch in m.scanChannels where !all.contains(where: { abs(Int($0.0) - Int(ch)) < Int(band.step) }) { all.append((ch, 0)) }
+            all.sort { $0.0 < $1.0 }
+            self.checkCarriers(all, m, prevFreq: prevFreq, prevMode: prevMode, prevMute: prevMute)
+        }
+    }
+
+    /// Sweeps the bands one after another and returns the carrier peaks of all of them (nil if the first
+    /// sweep gave nothing, e.g. no dongle or cancelled).
+    private func sweepBands(_ bands: [(Double, Double)], step: Double, _ m: Mode, acc: [(UInt32, Double)], done: @escaping ([(UInt32, Double)]?) -> Void) {
+        guard let (blo, bhi) = bands.first else { done(acc); return }
+        let label = bands.count > 1 || !acc.isEmpty
+            ? trf("Scanning %d to %d MHz…", Int(blo / 1e6), Int(bhi / 1e6)) : tr("Scanning…")
         let res = 2_000.0
-        sweep(band.lo, band.hi, res: res, label: tr("Scanning…")) { bins, first, bin in
-            guard !bins.isEmpty else { self.busy = false; self.muted = prevMute; return }
+        sweep(blo, bhi, res: res, label: label) { bins, first, bin in
+            guard !bins.isEmpty else { done(acc.isEmpty ? nil : acc); return }
             let floor = Self.floorLevels(bins, window: Int(1_000_000 / bin))
             // candidate carriers: actual measured peak frequencies (NOT grid-snapped —
             // real channels seldom sit on a band-anchored raster, e.g. TETRA 391.085 MHz).
@@ -746,7 +1124,7 @@ final class RadioEngine: ObservableObject {
             }
             // merge peaks closer than ~0.6 channel, keeping the stronger; then round to 1 kHz
             peaks.sort { $0.f < $1.f }
-            let minSpacing = band.step * 0.6
+            let minSpacing = step * 0.6
             var merged: [(f: Double, lvl: Double)] = []
             for p in peaks {
                 if let last = merged.last, p.f - last.f < minSpacing {
@@ -755,56 +1133,93 @@ final class RadioEngine: ObservableObject {
                     merged.append(p)
                 }
             }
-            let lo = UInt32(band.lo), hi = UInt32(band.hi)
-            var cands: [UInt32] = []
-            for p in merged {
+            let lo = UInt32(blo), hi = UInt32(bhi)
+            var cands = acc
+            let cap = bands.count > 1 || !acc.isEmpty ? 40 : 60   // per band, strongest first
+            var n = 0
+            for p in merged.sorted(by: { $0.lvl > $1.lvl }) {
                 let hz = UInt32((p.f / 1_000).rounded() * 1_000)
-                if hz >= lo && hz <= hi { cands.append(hz) }
-                if cands.count >= 80 { break }
+                if hz >= lo && hz <= hi { cands.append((hz, p.lvl)); n += 1 }
+                if n >= cap { break }
             }
-            self.setMode(m)
-            self.busyText = trf("Checking %d carriers…", cands.count)
-            self.be.q.async {
-                guard let c = self.be.ctx else { DispatchQueue.main.async { self.busy = false; self.muted = prevMute }; return }
-                var found: [DigitalStation] = []
-                for (i, f) in cands.enumerated() {
-                    if self.be.cancel != 0 { break }
-                    sdr_tune(c, f)
-                    var title = "", detail = "", clear = false, any = false
-                    var t = 0
-                    while t < 40 && self.be.cancel == 0 {
-                        usleep(100_000); t += 1
-                        var items = [sdr_item](repeating: sdr_item(), count: 64)
-                        let n = items.withUnsafeMutableBufferPointer { Int(sdr_poll_items(c, $0.baseAddress, 64)) }
-                        for j in 0..<n {
-                            let tt = cString(items[j].title), tx = cString(items[j].text)
-                            if tt.isEmpty && tx.isEmpty { continue }
-                            any = true
-                            if !tt.isEmpty { title = tt }
-                            if !tx.isEmpty { detail = tx }
-                            let low = tx.lowercased()
-                            if low.contains("not encrypted") || low.contains("clear,") { clear = true }
-                        }
-                        if any && t > 18 { break }   // got an identity; move to the next carrier
+            if self.be.cancel != 0 { done(cands); return }
+            self.sweepBands(Array(bands.dropFirst()), step: step, m, acc: cands, done: done)
+        }
+    }
+
+    private func checkCarriers(_ cands: [(UInt32, Double)], _ m: Mode, prevFreq: UInt32, prevMode: Mode, prevMute: Bool) {
+        setMode(m)
+        busyText = trf("Checking %d carriers…", cands.count)
+        let dwell = m == .adsb || m == .ais || m == .aprs || m == .acars ? 80 : 40   // 0.1 s units
+        be.q.async {
+            guard let c = self.be.ctx else { DispatchQueue.main.async { self.busy = false; self.muted = prevMute }; return }
+            var found: [DigitalStation] = []
+            for (i, cand) in cands.enumerated() {
+                if self.be.cancel != 0 { break }
+                let f = cand.0
+                sdr_tune(c, f)
+                // drop what the previous carrier left in the queue, so it is not credited to this one
+                var junk = [sdr_item](repeating: sdr_item(), count: 64)
+                while junk.withUnsafeMutableBufferPointer({ Int(sdr_poll_items(c, $0.baseAddress, 64)) }) > 0 {}
+                var title = "", detail = "", clear = false, any = false, count = 0
+                var t = 0
+                // trunked DMR repeaters (Capacity Plus) only key up when they have something to send: a strong
+                // carrier seen in the sweep that is quiet now gets a longer listen before it is called undecoded
+                let maxDwell = m == .dmr && cand.1 >= 15 ? 150 : dwell
+                while t < maxDwell && self.be.cancel == 0 {
+                    if t >= dwell && any { break }
+                    usleep(100_000); t += 1
+                    var items = [sdr_item](repeating: sdr_item(), count: 64)
+                    let n = items.withUnsafeMutableBufferPointer { Int(sdr_poll_items(c, $0.baseAddress, 64)) }
+                    for j in 0..<n {
+                        let tt = cString(items[j].title), tx = cString(items[j].text)
+                        if tt.isEmpty && tx.isEmpty { continue }
+                        any = true; count += 1
+                        if !tt.isEmpty { title = tt }
+                        if !tx.isEmpty { detail = items[j].kind == SDR_IT_CELL ? GSMCell.describe(tx) : tx }
+                        let low = tx.lowercased()
+                        if low.contains("not encrypted") || low.contains("clear,") { clear = true }
                     }
-                    if any {
-                        let st = DigitalStation(freq: f, title: title, detail: detail, clear: clear)
-                        found.append(st)
-                        DispatchQueue.main.async {
-                            self.digitalStations = found
-                            self.say(formatFreq(f) + (clear ? " — " + tr("clear, not encrypted") : (title.isEmpty ? "" : " " + title)))
-                        }
+                    if m == .lte {   // describe the carrier from the cell table, in the user's language
+                        let cells = Self.readLteCells(c)
+                        if let best = cells.first {
+                            any = true; count = cells.count
+                            let lt = Self.lteCellText(best)
+                            title = cells.count > 1 ? lt.title + ", " + trf("%d cells", cells.count) : lt.title
+                            detail = lt.detail
+                        } else { any = false }
                     }
-                    DispatchQueue.main.async { self.progress = Double(i + 1) / Double(max(cands.count, 1)) }
+                    if any && t > 18 && dwell == 40 { break }   // got an identity; move to the next carrier
                 }
+                var st = DigitalStation(freq: f, title: title, detail: detail, clear: clear)
+                st.level = cand.1
+                if any {
+                    if count > 1 && (m == .adsb || m == .ais || m == .aprs || m == .acars || m == .pocsag || m == .ism) {
+                        st.title = trf("%d messages", count) + (title.isEmpty ? "" : " · " + title)
+                    }
+                } else {
+                    // a carrier with nothing decoded: keep it so it can still be chosen (fixed channels only if heard)
+                    if cand.1 <= 0 { DispatchQueue.main.async { self.progress = Double(i + 1) / Double(max(cands.count, 1)) }; continue }
+                    st.decoded = false
+                    st.title = tr("Signal, nothing decoded")
+                    st.detail = String(format: "%.0f dB", cand.1)
+                }
+                found.append(st)
+                let snapshot = found
                 DispatchQueue.main.async {
-                    self.busy = false
-                    self.muted = prevMute
-                    self.digitalStations = found
-                    self.tune(prevFreq, mode: prevMode, announce: false)
-                    let clears = found.filter { $0.clear }.count
-                    self.say(trf("Found %d signals", found.count) + (clears > 0 ? ", " + trf("%d clear", clears) : ""))
+                    self.digitalStations = snapshot
+                    if st.decoded { self.say(formatFreq(f) + (clear ? " — " + tr("clear, not encrypted") : (st.title.isEmpty ? "" : " " + st.title))) }
                 }
+                DispatchQueue.main.async { self.progress = Double(i + 1) / Double(max(cands.count, 1)) }
+            }
+            DispatchQueue.main.async {
+                self.busy = false
+                self.muted = prevMute
+                // decoded first, then by frequency
+                self.digitalStations = found.sorted { ($0.decoded ? 0 : 1, $0.freq) < ($1.decoded ? 0 : 1, $1.freq) }
+                self.tune(prevFreq, mode: prevMode, announce: false)
+                let dec = found.filter { $0.decoded }.count, clears = found.filter { $0.clear }.count
+                self.say(trf("Found %d signals", found.count) + ", " + trf("%d decoded", dec) + (clears > 0 ? ", " + trf("%d clear", clears) : ""))
             }
         }
     }
@@ -921,6 +1336,7 @@ final class RadioEngine: ObservableObject {
             self.say(trf("Found %d stations", out.count))
         }
     }
+
 
     /// Seek: find the next station in the given direction across the whole tuning range (0.15–1766 MHz).
     func seek(_ dir: Int) {

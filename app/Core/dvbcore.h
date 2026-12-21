@@ -1,6 +1,6 @@
 /*
  * dvbcore - DVB-T reception with RTL2832U dongles (R820T/R828D) in user space.
- * GPL-2.0-or-later
+ * GPL-3.0-or-later
  */
 #ifndef DVBCORE_H
 #define DVBCORE_H
@@ -117,6 +117,14 @@ void dvb_restart_acquisition(dvb_ctx *c);
 /* Energy of a channel above the receiver noise in dB, measured in SDR mode (~1 s; the TS stream pauses, then the
  * receiver is back in DVB-T mode on its frequency). Works also when the multiplex is too weak for DVB-T lock. */
 int dvb_channel_energy(dvb_ctx *c, uint32_t freq, uint32_t bw, double *above_db);
+
+/* ---- frequency (crystal) correction ---- */
+int dvb_get_ppm(dvb_ctx *c);
+void dvb_set_ppm(dvb_ctx *c, int ppm);
+/* Measure the crystal error on a strong multiplex and apply it as ppm. Returns 1 ok (*ppm_out set),
+ * -1 no lock / cancelled. Takes ~30 s; reports 0..100 through cb. */
+int dvb_calibrate_ppm(dvb_ctx *c, uint32_t freq, uint32_t bw, int *ppm_out,
+                      volatile int *cancel, dvb_boost_cb cb, void *user);
 
 /* waits until PAT+SDT (and PMTs) are complete or timeout; returns number of services */
 int dvb_wait_services(dvb_ctx *c, int timeout_ms);

@@ -1,5 +1,5 @@
 /*
- * tetra - TETRA downlink cell information. GPL-2.0-or-later
+ * tetra - TETRA downlink cell information. GPL-3.0-or-later
  * Written from ETSI EN 300 392-2 V3.8.1: clauses 5.5 (pi/4-DQPSK), 8.2.3-8.2.5 and 8.3.1
  * (coding), 9.4.4 (bursts), 18.4.2 / 21.4.4 (SYNC, SYSINFO).
  */
@@ -38,6 +38,8 @@ struct tetra {
 	double tnext;
 	float complex prev_sym;
 	float pwr;
+	float pfast, ppeak, pfloor; int on, gate;
+	struct tetra *dmo;      /* second receiver with the burst gate, for direct mode only */   /* burst gate: a direct-mode radio sends one slot in four, noise between */
 	/* AFC */
 	float complex afc;
 	int afc_n;
@@ -50,12 +52,14 @@ struct tetra {
 	long ndbpend[8];        /* normal-burst starts awaiting block 2 (bit 1, 0-based) */
 	int nndb;
 	/* results */
-	unsigned syncs, bsch_ok, bnch_ok, schf_ok, tchs_ok, calls;
+	unsigned syncs, bsch_ok, bnch_ok, schf_ok, tchs_ok, calls, dmo_ok;
 	int last_enc;           /* encryption mode last seen on a traffic grant, -1 none yet */
+	int cell_enc;           /* the cell offers encryption, -1 not known yet */
 	int have_sync;
 	unsigned mcc, mnc, cc;
 	int ecc_order;          /* which bit order of the extended colour code worked, -1 unknown */
 	unsigned cell_band, cell_off;  /* serving cell band + offset, for computing assigned carrier freq */
+	double cell_fdl;               /* serving cell main carrier (Hz), 0 until SYSINFO is decoded */
 	long last_ok;           /* symbol count at the last good BSCH */
 	long nsym;
 	int hunt;               /* coarse offset step tried while no burst decodes */
@@ -222,7 +226,8 @@ static void parse_sysinfo(tetra *t, const uint8_t *b)
 	unsigned svc = bits(b, &p, 12);
 	static const double offs[4] = { 0, 6.25, -6.25, 12.5 };
 	double fdl = band * 100e6 + carrier * 25e3 + offs[off] * 1e3;
-	t->cell_band = band; t->cell_off = off;
+	t->cell_band = band; t->cell_off = off; t->cell_fdl = fdl;
+	t->cell_enc = (svc >> 1) & 1;
 	int enc = (svc >> 1) & 1, voice = (svc >> 5) & 1, data = (svc >> 4) & 1, sndcp = (svc >> 2) & 1;
 	int reg = (svc >> 11) & 1;
 	char text[192], sv[64] = "";
@@ -273,11 +278,15 @@ static void parse_mac_resource(tetra *t, const uint8_t *s, int ns)
 		unsigned tcar = bits(s, &p, 12);             /* carrier number of the assigned channel */
 		int extf = bits(s, &p, 1);                   /* extended carrier numbering */
 		unsigned tband = t->cell_band, toff = t->cell_off;
-		if (extf) { tband = bits(s, &p, 4); bits(s, &p, 2); toff = bits(s, &p, 2) >> 0; bits(s, &p, 3); bits(s, &p, 1); }
+		if (extf) { tband = bits(s, &p, 4); toff = bits(s, &p, 2); bits(s, &p, 3); bits(s, &p, 1); }   /* band, offset, duplex spacing, reverse */
 		static const double offs[4] = { 0, 6.25, -6.25, 12.5 };
 		tfreq = tband * 100e6 + tcar * 25e3 + offs[toff & 3] * 1e3;
 	}
 	if (p > ns) return;                              /* ran past the block: not a real header */
+	/* plausibility: a network assigns traffic carriers near its own main carrier. A carrier far away
+	 * (e.g. 968 or 307 MHz on a 390 MHz net) means the header was mis-read, so its encryption bits
+	 * cannot be trusted either. */
+	if (chan_alloc && t->cell_fdl > 0 && fabs(tfreq - t->cell_fdl) > 10e6) return;
 
 	/* a traffic channel is being assigned when there is a slot grant or a channel allocation */
 	if (slot_grant || chan_alloc) {
@@ -286,10 +295,14 @@ static void parse_mac_resource(tetra *t, const uint8_t *s, int ns)
 		char text[192], title[40], freqs[48] = "";
 		if (tfreq > 0) snprintf(freqs, sizeof freqs, " on carrier %.4f MHz", tfreq / 1e6);
 		snprintf(title, sizeof title, "TETRA %u-%u call", t->mcc, t->mnc);
-		snprintf(text, sizeof text, "TETRA call on cell MCC %u MNC %u%s%u: %s%s%s",
-		         t->mcc, t->mnc, ssi ? " to SSI " : "", ssi,
-		         enc ? "voice/data encrypted (air-interface encryption on)" : "clear, not encrypted",
-		         chan_alloc ? ", channel assigned" : "", freqs);
+		if (ssi == 0xFFFFFFu)   /* all-stations address: a network broadcast, not a call to a user/group */
+			snprintf(text, sizeof text, "TETRA network broadcast on cell MCC %u MNC %u (all-stations address)%s%s",
+			         t->mcc, t->mnc, chan_alloc ? ", channel assigned" : "", freqs);
+		else
+			snprintf(text, sizeof text, "TETRA call on cell MCC %u MNC %u%s%u: %s%s%s",
+			         t->mcc, t->mnc, ssi ? " to SSI " : "", ssi,
+			         enc ? "voice/data encrypted (air-interface encryption on)" : "clear, not encrypted",
+			         chan_alloc ? ", channel assigned" : "", freqs);
 		say(t, 0x7e000000u ^ ssi ^ (enc << 4), title, text);
 	}
 }
@@ -312,7 +325,18 @@ static void decode_ndb(tetra *t, long start, int is_p)  /* start = burst bit 1 (
 			uint8_t fa[137], fb[137];
 			if (tetra_tchs_decode(t4, fa, fb)) {
 				t->tchs_ok++;
-				if (t->voice) t->voice(t->voice_user, fa, fb);
+				/* Air-interface encryption is applied before the channel coding, so encrypted speech frames
+				   pass the CRC too, and the codec turns them into voice-like babble.  Play only when the network
+				   has shown the traffic is clear: a clear grant, or a cell that offers no encryption at all. */
+				int clear = t->last_enc == 0 || (t->last_enc < 0 && t->cell_enc == 0);
+				if (clear && t->voice) t->voice(t->voice_user, fa, fb);
+				else if (!clear) {
+					char text[160], title[40];
+					snprintf(title, sizeof title, "TETRA %u-%u", t->mcc, t->mnc);
+					snprintf(text, sizeof text, "Speech frames heard on this carrier, but %s: not played (encrypted speech would only be babble).",
+					         t->last_enc > 0 ? "the calls are encrypted" : "it is not yet known whether they are encrypted");
+					say(t, 0x7d000000u ^ (uint32_t)t->last_enc, title, text);
+				}
 			}
 		}
 	} else {
@@ -324,6 +348,64 @@ static void decode_ndb(tetra *t, long start, int is_p)  /* start = burst bit 1 (
 			if (decode_block(b, 216, 101, ecc, 124, s)) t->schf_ok++;   /* SCH/HD MAC (addressing only) */
 		}
 	}
+}
+
+/* ---- TETRA Direct Mode (EN 300 396-2/-3): radios talking to each other without the network.  Its
+   synchronization burst (DSB) has the same SCH/S block and training as a TMO sync burst (so it is found
+   by the same hunt), then the SCH/H block right after the training (burst bit 253, not 283).  Both are
+   scrambled with the all-zero code.  The layout and fields follow the standard; checked against OnAir's
+   generator, not yet on a real DMO signal. */
+static void decode_dmo(tetra *t, tetra *log, const uint8_t *s, long start)
+{
+	int p = 0;
+	bits(s, &p, 4);
+	unsigned ptype = bits(s, &p, 2), comm = bits(s, &p, 2);
+	bits(s, &p, 1); bits(s, &p, 1);
+	bits(s, &p, 2);
+	unsigned slot = bits(s, &p, 2) + 1, frame = bits(s, &p, 5), aie = bits(s, &p, 2);
+	if (ptype != 0 || frame < 1 || frame > 18) return;
+	float hb[216];
+	for (int i = 0; i < 216; i++) hb[i] = t->soft[(start + 252 + i) % BRING];
+	uint8_t h[124];
+	if (!decode_block(hb, 216, 101, 0, 124, h)) return;
+	log->dmo_ok++;
+	int q = 0;
+	unsigned rep = bits(h, &q, 10);
+	bits(h, &q, 1);
+	if (bits(h, &q, 1)) bits(h, &q, 4);
+	bits(h, &q, 2);
+	unsigned dt = bits(h, &q, 2), dst = dt != 2 ? bits(h, &q, 24) : 0;
+	unsigned st = bits(h, &q, 2), src = st != 2 ? bits(h, &q, 24) : 0;
+	unsigned mni = bits(h, &q, 24), mt = bits(h, &q, 5);
+	int known = 0, e2e = 0, grp = 0;
+	if (mt == 8 || mt == 9) {   /* DM-SETUP / DM-SETUP PRES: call details */
+		bits(h, &q, 1); bits(h, &q, 1); bits(h, &q, 1); bits(h, &q, 3);
+		bits(h, &q, 1); bits(h, &q, 2); bits(h, &q, 1); bits(h, &q, 1);
+		bits(h, &q, 4); bits(h, &q, 4); bits(h, &q, 2);
+		e2e = (int)bits(h, &q, 1); grp = (int)bits(h, &q, 1); known = 1;
+	}
+	static const char *cm[4] = { "radio to radio", "through a DMO repeater", "through a gateway to the network", "through a repeater and gateway" };
+	const char *what;
+	switch (mt) {
+	case 8: case 9: what = grp ? "group call set-up" : "individual call set-up"; break;
+	case 10: case 12: what = "call connected"; break;
+	case 11: case 14: what = "call released"; break;
+	case 13: what = "channel occupied by a call"; break;
+	case 15: what = "end of transmission"; break;
+	case 16: case 17: what = "request to talk"; break;
+	case 21: what = "information"; break;
+	case 1: case 22: case 23: case 24: what = "short data message"; break;
+	case 2: case 3: what = "timing exchange"; break;
+	default: what = "signalling"; break;
+	}
+	char text[192], title[32], adr[64] = "";
+	if (st != 2 && dt != 2) snprintf(adr, sizeof adr, ", from radio %u to %s %u", src, grp ? "group" : "radio", dst);
+	else if (st != 2) snprintf(adr, sizeof adr, ", from radio %u", src);
+	const char *enc = aie ? "air interface encrypted" : known && e2e ? "end-to-end encrypted" : known ? "not encrypted" : "air interface not encrypted";
+	snprintf(text, sizeof text, "TETRA direct mode (DMO), %s: %s%s. Network MCC %u MNC %u, slot %u, %s%s.",
+	         cm[comm], what, adr, mni >> 14, mni & 0x3FFF, slot, enc, rep && comm & 1 ? ", repeater present" : "");
+	snprintf(title, sizeof title, "TETRA DMO %u-%u", mni >> 14, mni & 0x3FFF);
+	say(log, src ? src : mni, title, text);
 }
 
 static void decode_burst(tetra *t, long start)       /* start = bit index of burst bit 1 */
@@ -341,7 +423,10 @@ static void decode_burst(tetra *t, long start)       /* start = bit index of bur
 	bits(s, &p, 3); bits(s, &p, 1); bits(s, &p, 1); bits(s, &p, 1);
 	unsigned mcc = bits(s, &p, 10), mnc = bits(s, &p, 14);
 	unsigned nbr = bits(s, &p, 2), load = bits(s, &p, 2);
-	if ((sys & 0x8) != 0) return;                     /* direct mode (DMO) is not a cell */
+	/* both receivers may read a direct-mode burst (the gated one between bursts, the main one when the channel
+	   is busy all the time); they share one message list so a burst is told once */
+	if ((sys & 0x8) != 0) { decode_dmo(t, t->gate || !t->dmo ? t : t->dmo, s, start); return; }
+	if (t->gate) return;                              /* the direct-mode receiver leaves cells to the main one */   /* direct mode (DMO): radio to radio, not a cell */
 	t->have_sync = 1;
 	t->mcc = mcc; t->mnc = mnc; t->cc = cc;
 	static const char *sh[4] = { "continuous", "carrier sharing", "MCCH sharing", "traffic carrier sharing" };
@@ -368,7 +453,7 @@ static void decode_burst(tetra *t, long start)       /* start = bit index of bur
 
 /* ------------------------------------------------------------ demodulator */
 
-tetra *tetra_new(uint32_t freq, double fs)
+static tetra *tetra_make(uint32_t freq, double fs)
 {
 	tetra *t = calloc(1, sizeof *t);
 	if (!t) return NULL;
@@ -389,13 +474,22 @@ tetra *tetra_new(uint32_t freq, double fs)
 	for (int i = 0; i < n; i++) t->rrc[i] /= (float)sum;
 	t->tnext = t->sps;
 	t->pwr = 1e-6f;
+	t->pfloor = 1e30f;   /* drops to the noise at once */
 	t->ecc_order = -1;
 	t->last_enc = -1;
+	t->cell_enc = -1;
 	for (int i = 0; i < 4; i++) t->last_t[i] = -1e9;
 	return t;
 }
 
-void tetra_free(tetra *t) { free(t); }
+tetra *tetra_new(uint32_t freq, double fs)
+{
+	tetra *t = tetra_make(freq, fs);
+	if (t && (t->dmo = tetra_make(freq, fs)) != NULL) t->dmo->gate = 1;
+	return t;
+}
+
+void tetra_free(tetra *t) { if (t) free(t->dmo); free(t); }
 
 void tetra_stats(const tetra *t, unsigned *syncs, unsigned *bsch_ok, unsigned *bnch_ok)
 {
@@ -422,7 +516,9 @@ static float complex yat(const tetra *t, double pos)     /* linear interpolation
 static void symbol(tetra *t, float complex s)
 {
 	/* no burst for 1.5 s: the 4th-power AFC is ambiguous by 4.5 kHz, try the next coarse step */
-	if (++t->nsym - t->last_ok > 27000) {
+	if (t->gate && !t->on) t->last_ok++;                 /* direct mode: only time with a signal counts */
+	/* no burst for 1.5 s of signal (direct mode: about 8 bursts' worth, as its bursts are few) */
+	if (++t->nsym - t->last_ok > (t->gate ? 2000 : 27000)) {
 		static const int steps[5] = { 0, 1, -1, 2, -2 };
 		t->hunt = (t->hunt + 1) % 5;
 		t->dnco = -2 * M_PI * 4500.0 * steps[t->hunt] / t->fs;
@@ -434,8 +530,12 @@ static void symbol(tetra *t, float complex s)
 	float mag = cabsf(d) + 1e-12f;
 	/* AFC: (pi/4-DQPSK differential)^4 = -1, its angle is 4x the per-symbol rotation */
 	float complex d2 = d * d, d4 = d2 * d2;
-	t->afc += -d4 / (mag * mag * mag + 1e-30f);
-	if (++t->afc_n == 128) {
+	/* counted only on symbols inside a burst (well above the noise): 128 of them per update, however long
+	   the gaps between a direct-mode radio's bursts; noise in the sum makes the estimate wander and can
+	   land it on the wrong 4.5 kHz branch */
+	int strong = !t->gate || (t->on && t->pfast > 0.5f * t->ppeak);
+	if (strong) t->afc += -d4 / (mag * mag * mag + 1e-30f);
+	if (strong && ++t->afc_n == 128) {
 		float th = cargf(t->afc) / 4;                        /* rad per symbol */
 		t->dnco -= th / t->sps * 0.5;
 		t->afc = 0; t->afc_n = 0;
@@ -488,6 +588,7 @@ static void symbol(tetra *t, float complex s)
 
 void tetra_sample(tetra *t, float complex z, tetra_emit emit, void *user)
 {
+	if (t->dmo) tetra_sample(t->dmo, z, emit, user);
 	t->emit = emit; t->user = user;
 	/* carrier correction */
 	t->nco += t->dnco;
@@ -501,15 +602,27 @@ void tetra_sample(tetra *t, float complex z, tetra_emit emit, void *user)
 	for (int i = 0; i < t->nrrc; i++) acc += x[i] * t->rrc[i];
 	t->n++;
 	t->y[t->n & (YRING - 1)] = acc;
-	t->pwr += (crealf(acc) * crealf(acc) + cimagf(acc) * cimagf(acc) - t->pwr) * 0.001f;
+	float pa = crealf(acc) * crealf(acc) + cimagf(acc) * cimagf(acc);
+	t->pfast += (pa - t->pfast) * 0.02f;
+	t->ppeak = t->pfast > t->ppeak ? t->pfast : t->ppeak * 0.99999f;
+	/* gate only while no base station is held: a cell's carrier is continuous, and there the old always-on
+	   loops measured better (real recording call394); direct mode needs the gate to find its first burst */
+	/* the floor follows dips at once and rises slowly (about 1 s): it is the noise between bursts.  Without
+	   it the receiver would also train on pure noise before the first burst and its AFC can settle on a
+	   wrong 4.5 kHz branch, after which no burst decodes. */
+	if (t->n < 1000) ;                                   /* filters still filling */
+	else if (t->pfast < t->pfloor) t->pfloor = t->pfast; else t->pfloor += (t->pfast - t->pfloor) * (float)(2.0 / t->fs);
+	t->on = !t->gate || (t->pfast > 0.2f * t->ppeak && t->pfast > 4 * t->pfloor);
+	/* the level and loops learn only while a signal is there (between bursts they would follow the noise) */
+	if (t->on) t->pwr += (pa - t->pwr) * 0.001f;
 	/* symbol strobes (Gardner timing error detector) */
 	while (t->tnext <= (double)t->n - 1) {
 		float complex s = yat(t, t->tnext), m = yat(t, t->tnext - t->sps / 2);
 		float complex p = t->prev_sym;
-		float e = crealf(conjf(m) * (s - p)) / (t->pwr + 1e-12f);
+		float e = crealf(conjf(m) * (s - p)) / ((t->gate ? t->pfast : t->pwr) + 1e-12f);   /* bursts: the fast level, right from the first symbols */
 		symbol(t, s);
 		if (e > 1) e = 1; else if (e < -1) e = -1;
-		t->tnext += t->sps - 0.3 * e;
+		t->tnext += t->sps - (t->on ? 0.3 * e : 0);
 		if (t->tnext < t->n - YRING / 2) t->tnext = t->n;    /* lost: re-anchor */
 	}
 }

@@ -6,7 +6,7 @@
  * derina R820T/R828D imtuvą (librtlsdr, RTL-SDR Blog V4 palaikymas), skaito MPEG
  * transporto srautą (TS), atrenka vieną programą ir paduoda ją ffplay arba VLC.
  *
- * Licencija: GPL-2.0-or-later (registrų reikšmės iš Linux rtl2832.c, librtlsdr GPL-2.0+).
+ * Licencija: GPL-3.0-or-later (registrų reikšmės iš Linux rtl2832.c, librtlsdr GPL-2.0+).
  */
 #include <stdio.h>
 #include <stdlib.h>

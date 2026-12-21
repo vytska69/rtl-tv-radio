@@ -1,5 +1,5 @@
 /*
- * tetra - TETRA downlink cell information (network identity only). GPL-2.0-or-later
+ * tetra - TETRA downlink cell information (network identity only). GPL-3.0-or-later
  *
  * Decodes the synchronization burst of a TETRA base station (BSCH: SYNC + D-MLE-SYNC and,
  * when present, the BNCH: SYSINFO + D-MLE-SYSINFO) per ETSI EN 300 392-2: country/network

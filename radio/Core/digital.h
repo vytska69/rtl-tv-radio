@@ -1,5 +1,5 @@
 /*
- * digital - narrowband digital decoders for sdrcore (AIS, POCSAG, ...). GPL-2.0-or-later
+ * digital - narrowband digital decoders for sdrcore (AIS, POCSAG, ...). GPL-3.0-or-later
  *
  * Fed complex baseband at DIG_FS (the second-stage decimated rate, centred on the
  * tuned frequency). Each decoder does its own channelisation, demod and framing and

@@ -38,6 +38,18 @@ struct EPGEvent: Codable, Identifiable, Hashable {
     func isOn(at d: Date) -> Bool { start <= d && d < end }
 }
 
+struct ScheduledRecording: Codable, Identifiable, Hashable {
+    var channelID: String
+    var epgKey: String
+    var eventId: UInt16
+    var title: String
+    var start: Date
+    var end: Date
+    var id: String { "\(channelID)-\(eventId)-\(Int(start.timeIntervalSince1970))" }
+    func isDue(at d: Date) -> Bool { start <= d && d < end }
+    var isPast: Bool { end < Date() }
+}
+
 struct SignalInfo: Equatable {
     var locked = false
     var hasSignal = false

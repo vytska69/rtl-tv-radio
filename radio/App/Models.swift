@@ -10,8 +10,13 @@ enum Mode: Int, CaseIterable, Identifiable, Codable {
     case ism = 11   // digital decoder: 433/868 MHz sensors and remotes
     case tetra = 12 // digital decoder: TETRA base station identity (no speech)
     case lrpt = 13  // digital decoder: Meteor-M weather satellite pictures (137 MHz)
+    case dmr = 14   // digital decoder: DMR signalling + clear speech (AMBE+2 via mbelib)
+    case sonde = 15 // digital decoder: Vaisala RS41 radiosondes (weather balloons, 400-406 MHz)
+    case gsm = 16   // digital decoder: GSM-900 cell identity from broadcast System Information (no paging, calls or SMS)
+    case dab = 17   // DAB / DAB+ digital radio (Band III blocks 5A-13F), plays audio
+    case lte = 18   // digital decoder: LTE cell scanner (cell id, bandwidth, frame number, quality; broadcast only)
     var id: Int { rawValue }
-    var label: String { ["WFM", "NFM", "AM", "USB", "LSB", "CW", "ADS-B", "AIS", "POCSAG", "ACARS", "APRS", "ISM", "TETRA", "LRPT"][rawValue] }
+    var label: String { ["WFM", "NFM", "AM", "USB", "LSB", "CW", "ADS-B", "AIS", "POCSAG", "ACARS", "APRS", "ISM", "TETRA", "LRPT", "DMR", "RS41", "GSM", "DAB+", "LTE"][rawValue] }
     var bandwidths: [Int] {
         switch self {
         // TEF6686-style steps (the widest = automatic when adaptive FM is on)
@@ -20,23 +25,46 @@ enum Mode: Int, CaseIterable, Identifiable, Codable {
         case .am: return [3_000, 6_000, 9_000, 10_000]
         case .usb, .lsb: return [1_800, 2_400, 2_700, 3_000]
         case .cw: return [250, 500, 1_000]
-        case .adsb, .ais, .pocsag, .acars, .aprs, .ism, .tetra, .lrpt: return []
+        case .adsb, .ais, .pocsag, .acars, .aprs, .ism, .tetra, .lrpt, .dmr, .sonde, .gsm, .dab, .lte: return []
         }
     }
-    var defaultBandwidth: Int { [200_000, 12_500, 9_000, 2_700, 2_700, 500, 0, 0, 0, 0, 0, 0, 0, 0][rawValue] }
+    var defaultBandwidth: Int { rawValue < 6 ? [200_000, 12_500, 9_000, 2_700, 2_700, 500][rawValue] : 0 }
     /// Digital decoders produce decoded items (aircraft, ships, pages) instead of tunable audio.
     var isDecoder: Bool { rawValue >= Mode.adsb.rawValue }
     /// Band to sweep when scanning for this digital signal: (low Hz, high Hz, channel spacing Hz).
     /// nil for modes that live on a single fixed frequency (ADS-B, APRS) or have no useful sweep.
     var scanBand: (lo: Double, hi: Double, step: Double)? {
         switch self {
-        case .tetra:  return (390_000_000, 400_000_000, 25_000)
+        case .tetra:  return (380_000_000, 401_000_000, 25_000)   // the MNC4 net assigns traffic carriers 385-401 MHz
         case .pocsag: return (160_000_000, 174_000_000, 12_500)
         case .acars:  return (131_000_000, 132_100_000, 25_000)
         case .ism:    return (433_050_000, 434_800_000, 25_000)
+        case .lrpt:   return (137_000_000, 138_000_000, 50_000)
+        case .dmr:    return (430_000_000, 470_000_000, 12_500)   // 430-440: radio amateurs' repeaters
+        case .sonde:  return (400_000_000, 406_000_000, 10_000)
+        case .lte:    return (758_000_000, 960_000_000, 100_000)   // bands 28, 20 and 8 (scanDigital treats LTE specially)
+        case .gsm:    return (921_100_000, 959_900_000, 200_000)   // 921-925: railway GSM-R   // scanned with sdr_scan_gsm (FCCH), not the power sweep
         default:      return nil
         }
     }
+    /// Known channels checked one by one when the decoder lives on fixed frequencies.
+    var scanChannels: [UInt32] {
+        switch self {
+        case .adsb: return [1_090_000_000]
+        case .ais: return [162_000_000]                      // both AIS channels at once
+        case .aprs: return [144_800_000, 144_390_000, 144_640_000, 144_660_000, 145_175_000, 145_825_000]
+        case .acars: return [131_525_000, 131_725_000, 131_825_000, 131_550_000, 131_450_000, 136_900_000, 136_750_000]
+        // the radio amateurs' DMR repeaters of Lithuania (RepeaterBook, 2026-12): they key up only when used
+        case .dmr: return [438_225_000, 438_250_000, 438_625_000, 439_350_000, 439_400_000]
+        default: return []
+        }
+    }
+    /// further bands swept after scanBand (TETRA: commercial networks)
+    var extraScanBands: [(Double, Double)] {
+        self == .tetra ? [(410_000_000, 430_000_000), (450_000_000, 470_000_000),
+                          (870_000_000, 888_000_000), (915_000_000, 933_000_000)] : []
+    }
+        var canScan: Bool { scanBand != nil || !scanChannels.isEmpty }
     /// Fixed home frequency for a decoder (Hz), 0 if the user must tune it (e.g. POCSAG).
     var homeFreq: UInt32 {
         switch self {
@@ -46,9 +74,84 @@ enum Mode: Int, CaseIterable, Identifiable, Codable {
         case .aprs: return 144_800_000
         case .ism: return 433_920_000
         case .lrpt: return 137_900_000
+        case .dmr: return 438_250_000   // LY1XD Vilnius amateur repeater
+        case .sonde: return 403_000_000
+        case .lte: return 806_000_000    // band 20, EARFCN 6300 (verified in Vilnius)
         case .tetra: return 394_537_500   // verified MNC4 control channel (Lithuania)
         default: return 0
         }
+    }
+}
+
+/// One LTE cell from the cell scanner (sdr_lte_cells), broadcast information only.
+struct LteCellInfo: Identifiable, Equatable {
+    var pci: Int, earfcn: Int, band: Int
+    var freq: Double              // Hz
+    var bwMHz: Double, ports: Int, sfn: Int
+    var mib: Bool                 // bandwidth/ports/frame number decoded (MIB with valid CRC, twice in a row)
+    var rsrp: Double, rsrq: Double, sinr: Double
+    var id: String { "\(earfcn)-\(pci)" }
+}
+
+/// GSM cell report (sdr_item text "key=value;..." from Core/gsm.c) -> one spoken/readable sentence.
+enum GSMCell {
+    static func fields(_ kv: String) -> [String: String] {
+        var d: [String: String] = [:]
+        for part in kv.split(separator: ";") {
+            let p = part.split(separator: "=", maxSplits: 1)
+            if p.count == 2 { d[String(p[0])] = String(p[1]) }
+        }
+        return d
+    }
+    static func country(_ mcc: String) -> String {
+        switch mcc {
+        case "246": return tr("Lithuania")
+        case "247": return tr("Latvia")
+        case "248": return tr("Estonia")
+        case "250": return tr("Russia")
+        case "257": return tr("Belarus")
+        case "260": return tr("Poland")
+        default: return trf("country code %@", mcc)
+        }
+    }
+    static func network(_ mcc: String, _ mnc: String) -> String {
+        if mcc == "246" {
+            switch mnc { case "01": return "Telia"; case "02": return "Bitė"; case "03": return "Tele2"; default: break }
+        }
+        return trf("network %@", mnc)
+    }
+    static func describe(_ kv: String) -> String {
+        let d = fields(kv)
+        var parts: [String] = []
+        // 921-925 MHz (channels 955-974) belongs to the railways only: a cell there is GSM-R
+        let railway = Int(d["a"] ?? "").map { $0 >= 955 && $0 <= 974 } ?? false
+        if railway { parts.append(tr("railway network (GSM-R)")) }
+        if let mcc = d["m"], let mnc = d["n"] {
+            parts.append(country(mcc) + " " + network(mcc, mnc) + " (\(mcc)-\(mnc))")
+            if let l = d["l"] { parts.append(trf("area %@", l)) }
+            if let c = d["c"] { parts.append(trf("cell %@", c)) }
+        } else {
+            parts.append(tr("identity not read yet"))
+        }
+        if let a = d["a"], let f = d["f"], let khz = Double(f) {
+            parts.append(trf("channel %@, %@ MHz", a, String(format: "%.1f", khz / 1000)))
+        }
+        if let b = d["b"], let bsic = Int(b) { parts.append(trf("BSIC %d-%d", bsic >> 3, bsic & 7)) }
+        if let r = d["r"], let q = d["q"] { parts.append(trf("signal %@ dBFS, quality %@ dB", r, q)) }
+        let x = Int(d["x"] ?? "0", radix: 16) ?? 0
+        if x & 1 != 0 { parts.append(tr("access barred")) }
+        if x & 0x20 != 0 { parts.append(tr("mobile data (GPRS)")) }
+        if x & 4 != 0 { parts.append(tr("emergency calls allowed")) }
+        if x & 0x40 != 0 { parts.append(tr("announces 3G/4G neighbours")) }
+        if let p = d["p"]?.split(separator: ",").compactMap({ Int($0) }), p.count == 4 {
+            if p[0] > -111 && p[0] < 0 { parts.append(trf("minimum signal %d dBm", p[0])) }
+            if p[2] > 0 { parts.append(trf("location update every %d min", p[2])) }
+        }
+        if let nb = d["nb"], !nb.isEmpty {
+            let list = nb.split(separator: ",").map(String.init)
+            parts.append(trf("%d neighbour channels: %@", list.count, list.joined(separator: ", ")))
+        }
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -119,6 +222,8 @@ struct RadioStatus: Equatable {
     var multipath = 0.0
     var usn = 0.0
     var offsetKHz = 0.0
+    var audioQ = 0.0       // FM audio quality, dB (whole dB)
+    var stereoPct = 0.0    // FM stereo let through by the blend, 0..100 (steps of 5)
 }
 
 /// A live aircraft decoded from ADS-B, merged across messages and keyed by ICAO address.
@@ -206,11 +311,47 @@ struct Signal: Identifiable, Hashable {
 }
 
 /// A digital signal found by scanDigital: a carrier that produced a decoded identity.
+/// One DAB block (ensemble) found by the Band III scan, with its audio services.
+struct DABEnsemble: Identifiable, Codable, Hashable {
+    var block: String          // "12C"
+    var freq: UInt32           // Hz, block centre
+    var label: String          // ensemble label
+    var eid: UInt16
+    var services: [DABService]
+    var id: UInt32 { freq }
+}
+
+/// One DAB / DAB+ audio service (programme).
+struct DABService: Identifiable, Codable, Hashable {
+    var sid: UInt32
+    var label: String
+    var shortLabel: String
+    var bitrate: Int           // kbit/s
+    var dabPlus: Bool          // DAB+ (HE-AAC) or classic DAB (MPEG Layer II)
+    var freq: UInt32           // block centre it is carried on
+    var block: String
+    var id: String { "\(freq)-\(sid)" }
+}
+
+/// Live state of the DAB receiver for the tuned block.
+struct DABLive: Equatable {
+    var sync = 0               // 0 searching, 1 OFDM sync, 2 reading the ensemble data
+    var ensemble = ""
+    var services: [DABService] = []
+    var selected: UInt32 = 0
+    var dls = ""               // dynamic label (now playing text)
+    var audio = ""             // "HE-AAC v2 48 kHz stereo"
+    var quality = 0            // 0..100 % of audio frames received intact
+    var snr = 0.0
+}
+
 struct DigitalStation: Identifiable, Hashable {
     var freq: UInt32
     var title: String
     var detail: String
     var clear: Bool      // true = decoded and not encrypted (e.g. TETRA enc=00)
+    var decoded = true   // false = a carrier was found but nothing decoded in the dwell time
+    var level = 0.0      // dB over the noise floor (sweep), 0 for fixed channels
     var id: UInt32 { freq }
 }
 

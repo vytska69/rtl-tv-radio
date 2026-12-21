@@ -9,31 +9,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct RadioApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var radio = RadioEngine()
+    @StateObject private var nav = Nav()
 
     var body: some Scene {
         Window(tr("RTL Radio"), id: "main") {
             ContentView()
                 .environmentObject(radio)
+                .environmentObject(nav)
                 .frame(minWidth: 900, minHeight: 600)
                 .onAppear { radio.start() }
         }
-        .commands { RadioCommands(r: radio) }
-        Settings { SettingsView().environmentObject(radio) }
+        .commands { RadioCommands(r: radio, nav: nav) }
+        Settings { SettingsView().environmentObject(radio).environmentObject(nav) }
     }
 }
 
 struct RadioCommands: Commands {
     @ObservedObject var r: RadioEngine
-    @AppStorage("section") private var section = Page.listen.rawValue
+    @ObservedObject var nav: Nav
     var body: some Commands {
-        CommandMenu(tr("Decoders")) {
-            ForEach(Array(Page.decoders.enumerated()), id: \.1) { i, p in
-                Button(p.label) { section = p.rawValue }
-                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
+        CommandMenu(tr("Go")) {
+            ForEach(Array(Tab.allCases.enumerated()), id: \.1) { i, t in
+                Button(t.label) { nav.tab = t }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
             }
             Divider()
-            Button(tr("Receiver")) { section = Page.listen.rawValue }.keyboardShortcut("0", modifiers: [.command, .option])
-            Button(tr("Bands")) { section = Page.bands.rawValue }.keyboardShortcut("b", modifiers: [.command, .option])
+            Button(tr("Find anything")) { nav.palette = true }.keyboardShortcut("k", modifiers: .command)
+            Button(tr("Spectrum analyser")) { nav.spectrum = true }.keyboardShortcut("y", modifiers: [.command, .option])
+            Divider()
+            ForEach(Activity.of(.decode)) { a in Button(a.title) { a.start(r, nav) } }
+            Button(tr("Stop decoding")) { r.leaveDecoder() }.disabled(!r.mode.isDecoder)
         }
         CommandMenu(tr("Tuning")) {
             Button(tr("Step up")) { r.stepBy(1) }.keyboardShortcut(.rightArrow, modifiers: .command)
@@ -41,9 +45,8 @@ struct RadioCommands: Commands {
             Button(tr("Seek up")) { r.seek(1) }.keyboardShortcut(.rightArrow, modifiers: [.command, .option])
             Button(tr("Seek down")) { r.seek(-1) }.keyboardShortcut(.leftArrow, modifiers: [.command, .option])
             Divider()
-            // listening modes only (⌘1…⌘6); decoders have their own pages and menu
             ForEach(Mode.allCases.filter { !$0.isDecoder }) { m in
-                Button(m.label) { section = Page.listen.rawValue; r.setMode(m) }
+                Button(m.label) { if r.mode.isDecoder { r.leaveDecoder() }; r.setMode(m); nav.tab = .nowPlaying }
                     .keyboardShortcut(KeyEquivalent(Character("\(m.rawValue + 1)")), modifiers: .command)
             }
             Divider()

@@ -1,6 +1,6 @@
 /*
  * player - plays a single-program MPEG-TS fed from memory (FFmpeg decode, CoreAudio output,
- * frames handed out as CVPixelBuffers at presentation time). GPL-2.0-or-later
+ * frames handed out as CVPixelBuffers at presentation time). GPL-3.0-or-later
  */
 #ifndef PLAYER_H
 #define PLAYER_H

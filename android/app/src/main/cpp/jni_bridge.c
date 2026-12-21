@@ -1,4 +1,4 @@
-/* JNI bridge between the Android app (lt.rtltv.Native) and dvbcore. GPL-2.0-or-later */
+/* JNI bridge between the Android app (lt.rtltv.Native) and dvbcore. GPL-3.0-or-later */
 #include <jni.h>
 #include <stdio.h>
 #include <stdlib.h>

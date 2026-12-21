@@ -1,6 +1,6 @@
 /*
  * ism433 - runs the rtl_433 device decoders (vendored in Vendor/rtl_433, GPL-2.0-or-later)
- * on the ISM channel. GPL-2.0-or-later
+ * on the ISM channel. GPL-3.0-or-later
  */
 #ifndef ISM433_H
 #define ISM433_H

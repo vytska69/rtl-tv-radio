@@ -6,7 +6,7 @@
  * by librtlsdr (with RTL-SDR Blog V4 support), and the MPEG transport stream is read
  * from the bulk endpoint and parsed (PAT/PMT/SDT/NIT/EIT/TDT).
  *
- * GPL-2.0-or-later
+ * GPL-3.0-or-later
  */
 #include "dvbcore.h"
 #include <stdio.h>
@@ -131,6 +131,7 @@ struct dvb_ctx {
 	volatile int running;
 	pthread_mutex_t usb_lk, rx_lk, out_lk;
 	uint32_t cur_freq, cur_bw;
+	int ppm;                 /* applied frequency correction (crystal error) */
 
 	int discard;
 	uint8_t carry[188];
@@ -1325,6 +1326,97 @@ int dvb_channel_energy(dvb_ctx *c, uint32_t freq, uint32_t bw, double *above_db)
 	dvb_tune(c, c->cur_freq ? c->cur_freq : freq, c->cur_bw, 200);
 	*above_db = result;
 	return isnan(result) ? -1 : 0;
+}
+
+/* ---- frequency (crystal) correction ---- */
+
+int dvb_get_ppm(dvb_ctx *c) { return c ? c->ppm : 0; }
+
+void dvb_set_ppm(dvb_ctx *c, int ppm)
+{
+	if (!c) return;
+	if (ppm < -200) ppm = -200;
+	if (ppm > 200) ppm = 200;
+	pthread_mutex_lock(&c->usb_lk);
+	rtlsdr_set_freq_correction(c->dev, ppm);
+	rtlsdr_set_i2c_repeater(c->dev, 0);
+	c->ppm = ppm;
+	pthread_mutex_unlock(&c->usb_lk);
+	/* re-apply on the current channel so a running picture benefits immediately */
+	if (c->cur_freq) dvb_tune_offset(c, c->cur_freq, c->cur_bw, c->tun.valid ? c->tun.lo : 0, 1500);
+}
+
+/* CNR on the current settings after a short settle; <0 if no lock */
+static double cnr_now(dvb_ctx *c, int settle_ms)
+{
+	dvb_signal s;
+	for (int t = 0; t < settle_ms; t += 100) {
+		usleep(100000);
+		dvb_get_signal(c, &s);
+		if (s.locked && s.cnr > 0) break;
+	}
+	dvb_get_signal(c, &s);
+	return s.locked ? s.cnr : -1.0;
+}
+
+/* Measure the tuner's crystal error from a strong multiplex and apply it as a ppm correction.
+ * The signal is searched for over a range of LO offsets; the offset that gives the best carrier-to-noise
+ * is the frequency error, converted to ppm (it scales with frequency, so one measurement corrects every
+ * channel). On a TCXO unit (e.g. RTL-SDR Blog V4) the result is usually within a couple of ppm of zero. */
+int dvb_calibrate_ppm(dvb_ctx *c, uint32_t freq, uint32_t bw, int *ppm_out,
+                      volatile int *cancel, dvb_boost_cb cb, void *user)
+{
+	if (!c || !c->running || !freq) return -1;
+	int saved = c->ppm;
+	pthread_mutex_lock(&c->usb_lk);
+	rtlsdr_set_freq_correction(c->dev, 0);     /* measure against an uncorrected clock */
+	rtlsdr_set_i2c_repeater(c->dev, 0);
+	pthread_mutex_unlock(&c->usb_lk);
+	c->ppm = 0;
+
+	/* coarse sweep +/-50 kHz, then a fine sweep around the best offset */
+	int best_off = 0; double best_cnr = -1; int found = 0;
+	int steps_coarse = 21, done = 0, total = steps_coarse + 13;
+	for (int i = 0; i < steps_coarse; i++) {
+		if (cancel && *cancel) goto cancelled;
+		int off = -50000 + i * 5000;
+		dvb_tune_offset(c, freq, bw, off, 1200);
+		double cn = cnr_now(c, 600);
+		if (cn > best_cnr) { best_cnr = cn; best_off = off; found = cn > 0; }
+		if (cb) cb(user, (++done) * 100 / total);
+	}
+	if (found) {
+		int c0 = best_off;
+		for (int i = -6; i <= 6; i++) {
+			if (cancel && *cancel) goto cancelled;
+			int off = c0 + i * 1000;
+			dvb_tune_offset(c, freq, bw, off, 1200);
+			double cn = cnr_now(c, 600);
+			if (cn > best_cnr) { best_cnr = cn; best_off = off; }
+			if (cb) cb(user, (++done) * 100 / total);
+		}
+	}
+	if (!found) {                               /* no lock anywhere: restore and report failure */
+		dvb_set_ppm(c, saved);
+		return -1;
+	}
+
+	int ppm = (int)lround((double)best_off * 1e6 / (double)freq);
+	/* verify the sign: apply the correction, retune on-channel, and keep it only if it is not worse
+	 * than the opposite sign (set_freq_correction's sign convention is thus self-checked, not assumed) */
+	dvb_set_ppm(c, ppm);
+	double cn_pos = cnr_now(c, 800);
+	dvb_set_ppm(c, -ppm);
+	double cn_neg = cnr_now(c, 800);
+	if (cn_pos >= cn_neg) { dvb_set_ppm(c, ppm); }
+	else { ppm = -ppm; }
+	if (ppm_out) *ppm_out = ppm;
+	if (cb) cb(user, 100);
+	return 1;
+
+cancelled:
+	dvb_set_ppm(c, saved);
+	return -1;
 }
 
 /* ---- signal boost ---- */

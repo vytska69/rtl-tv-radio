@@ -20,22 +20,32 @@ targets:
       - path: ../vendor/rtl_433
         includes: ["src/*.c", "src/devices/*.c", "include/*.h"]
         compilerFlags: ["-w"]
+      # FAAD2 2.11.4 libfaad (GPL-2.0-or-later; copy in vendor/faad2, keep COPYING/AUTHORS): HE-AAC v2 with the 960-sample transform DAB+ needs
+      # (AudioToolbox refuses frameLengthFlag = 1). Sources: knik0/faad2 libfaad/*.c + include/neaacdec.h
+      - path: ../vendor/faad2
+        includes: ["libfaad/*.c", "libfaad/*.h", "libfaad/codebook/*.h", "include/*.h"]
+        compilerFlags: ["-w", "-I$(SRCROOT)/../vendor/faad2/libfaad", "-DHAVE_INTTYPES_H=1", "-DHAVE_MEMCPY=1", "-DHAVE_STRING_H=1", "-DHAVE_STRINGS_H=1", "-DHAVE_SYS_STAT_H=1", "-DHAVE_SYS_TYPES_H=1", "-DHAVE_LRINTF=1", "-DAPPLY_DRC", "-DPACKAGE_VERSION=\\\"2.11.4\\\""]
+      # optional TETRA speech codec (GPL-3.0-or-later, not in the repository, see README)
+      - path: ../vendor/openacelp/src
+        includes: ["*.c", "*.h"]
+        compilerFlags: ["-w"]
+        optional: true
     settings:
       base:
         PRODUCT_NAME: "RTL Radio"
         PRODUCT_BUNDLE_IDENTIFIER: lt.rtlradio.app
-        MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "2.0"
+        CURRENT_PROJECT_VERSION: "2"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "RTL Radio"
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
-        INFOPLIST_KEY_NSHumanReadableCopyright: "GPL-2.0-or-later"
+        INFOPLIST_KEY_NSHumanReadableCopyright: "GPL-3.0-or-later"
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "RTL Radio plays the radio on your iPhone on the home network."
         SWIFT_OBJC_BRIDGING_HEADER: App/Bridging.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/../vendor/rtlsdr", "$(SRCROOT)/../vendor/rtl_433/include", "/opt/homebrew/include/libusb-1.0"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/../vendor/rtlsdr", "$(SRCROOT)/../vendor/rtl_433/include", "$(SRCROOT)/../vendor/openacelp/include", "$(SRCROOT)/../vendor/faad2/include", "/opt/homebrew/include/libusb-1.0"]
         LIBRARY_SEARCH_PATHS: ["/opt/homebrew/lib"]
         OTHER_LDFLAGS: ["-lusb-1.0", "-framework", "AudioToolbox"]
-        GCC_PREPROCESSOR_DEFINITIONS: ["rtlsdr_STATIC=1", "$(inherited)"]
+        GCC_PREPROCESSOR_DEFINITIONS: ["rtlsdr_STATIC=1", "DAB_AAC_FAAD2=1", "$(inherited)"]
         ENABLE_HARDENED_RUNTIME: NO
         ENABLE_APP_SANDBOX: NO
         CODE_SIGN_IDENTITY: "-"

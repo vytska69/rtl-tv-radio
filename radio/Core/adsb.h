@@ -1,5 +1,5 @@
 /*
- * adsb - 1090 MHz Mode S / ADS-B extended squitter decoder for RTL-SDR. GPL-2.0-or-later
+ * adsb - 1090 MHz Mode S / ADS-B extended squitter decoder for RTL-SDR. GPL-3.0-or-later
  *
  * Classic 2.0 MS/s, 2-samples-per-bit PPM demodulation (dump1090 family algorithm,
  * independently implemented): magnitude -> preamble correlation -> 112/56-bit slice ->

@@ -1,4 +1,4 @@
-/* tetravoice - TETRA TCH/S full-slot speech channel decoder. GPL-2.0-or-later */
+/* tetravoice - TETRA TCH/S full-slot speech channel decoder. GPL-3.0-or-later */
 #ifndef TETRAVOICE_H
 #define TETRAVOICE_H
 #include <stdint.h>

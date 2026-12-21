@@ -120,6 +120,7 @@ final class TVEngine: ObservableObject {
     @Published var muted = false { didSet { applyVolume() } }
     @Published var recordingURL: URL? { didSet { updateSleepPrevention() } }
     @Published var recordingStart: Date?
+    @Published var scheduled: [ScheduledRecording] = []
     @Published var osdVisible = false
 
     // EPG
@@ -145,6 +146,9 @@ final class TVEngine: ObservableObject {
     @Published var boosting = false { didSet { boostingFlag = boosting } }
     var boostingFlag = false
     @Published var boostProgress = 0
+    @Published var calibrating = false
+    @Published var calibrateProgress = 0
+    @Published var ppm = 0
     /// frequencies that have a saved boost profile
     @Published var boostedFreqs: Set<UInt32> = []
     private var autoBoostTried: Set<UInt32> = []
@@ -250,9 +254,10 @@ final class TVEngine: ObservableObject {
         loadProfiles()
         if shareEnabled { setSharing(true) }
         loadEPG()
+        loadScheduled()
         openDevice()
         signalTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.pollSignal() }
-        epgTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: true) { [weak self] _ in self?.pollEPG() }
+        epgTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: true) { [weak self] _ in self?.pollEPG(); self?.checkScheduled() }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
             self?.shutdown()
         }
@@ -289,8 +294,11 @@ final class TVEngine: ObservableObject {
             let c = dvb_open(Int32(n > idx ? idx : 0), Int32(gain), bias ? 1 : 0, &err, err.count)
             let errStr = String(cString: err)
             self.be.ctx = c
+            let savedPPM = self.defaults.integer(forKey: "ppm")
+            if let c = c, savedPPM != 0 { dvb_set_ppm(c, Int32(savedPPM)) }
             DispatchQueue.main.async {
                 self.devices = Array(arr.prefix(n))
+                self.ppm = savedPPM
                 if c != nil {
                     self.deviceState = .ready
                     if ProcessInfo.processInfo.environment["RTLTV_TEST_TUNER"] != nil {
@@ -499,6 +507,54 @@ final class TVEngine: ObservableObject {
     }
 
     func cancelBoost() { be.boostCancel.pointee = 1 }
+
+    // MARK: - Frequency (crystal) calibration
+
+    /// Set the ppm correction manually and remember it.
+    func setPPM(_ value: Int) {
+        let v = max(-200, min(200, value))
+        ppm = v
+        defaults.set(v, forKey: "ppm")
+        be.q.async { if let c = self.be.ctx { dvb_set_ppm(c, Int32(v)) } }
+    }
+
+    /// Measure the dongle's crystal error on the current (strong) multiplex and apply it (~30 s).
+    func calibratePPM() {
+        guard deviceState == .ready, !calibrating, !boosting, !scanning, let cur = current else { return }
+        let freq = cur.freq, bw = cur.bw
+        calibrating = true
+        calibrateProgress = 0
+        say(tr("Measuring the frequency error, this takes about half a minute…"))
+        be.boostCancel.pointee = 0
+        let wasPlaying = cur
+        be.q.async {
+            guard let c = self.be.ctx else { return }
+            dvb_select_service(c, -1, nil, nil)
+            if let p = self.be.player { self.be.tee.pointee.player = nil; player_destroy(p); self.be.player = nil }
+            self.be.tunedFreq = 0
+            var out: Int32 = 0
+            let me = Unmanaged.passUnretained(self).toOpaque()
+            let r = dvb_calibrate_ppm(c, freq, bw, &out, self.be.boostCancel, { user, pct in
+                guard let user else { return }
+                let e = Unmanaged<TVEngine>.fromOpaque(user).takeUnretainedValue()
+                DispatchQueue.main.async { e.calibrateProgress = Int(pct) }
+            }, me)
+            let got = Int(out)
+            DispatchQueue.main.async {
+                self.calibrating = false
+                if r == 1 {
+                    self.ppm = got
+                    self.defaults.set(got, forKey: "ppm")
+                    self.say(trf("Frequency calibrated: %d ppm.", got))
+                } else if self.be.boostCancel.pointee == 0 {
+                    self.say(tr("Could not calibrate: no clear signal on this channel."))
+                }
+                if self.currentID == wasPlaying.id { self.play(wasPlaying) }
+            }
+        }
+    }
+
+    func cancelCalibrate() { be.boostCancel.pointee = 1 }
 
     // MARK: - iPhone sharing
 
@@ -856,14 +912,19 @@ final class TVEngine: ObservableObject {
     func toggleRecording() {
         if recordingURL != nil { stopRecording(); return }
         guard let ch = current, playState == .playing || playState == .tuning else { return }
+        var title = ch.name
+        if let now = nowNext(ch).now { title += " - " + now.title }
+        beginRecording(title: title)
+    }
+
+    /// Start writing the current service to a timestamped .ts file.
+    private func beginRecording(title: String) {
         let folder = recordingsFolder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd HH.mm"
-        var title = ch.name
-        if let now = nowNext(ch).now { title += " - " + now.title }
-        title = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: ".")
-        let url = folder.appendingPathComponent("\(title) \(df.string(from: Date())).ts")
+        let clean = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: ".")
+        let url = folder.appendingPathComponent("\(clean) \(df.string(from: Date())).ts")
         be.q.async {
             guard let c = self.be.ctx else { return }
             let ok = dvb_record_start(c, url.path) == 0
@@ -877,7 +938,69 @@ final class TVEngine: ObservableObject {
         guard recordingURL != nil else { return }
         recordingURL = nil
         recordingStart = nil
+        activeScheduledID = nil
         be.q.async { if let c = self.be.ctx { dvb_record_stop(c) } }
+    }
+
+    // MARK: - Scheduled recordings (EPG timer)
+
+    private var activeScheduledID: String?
+    private var scheduledURL: URL { supportDir.appendingPathComponent("scheduled.json") }
+
+    func isScheduled(_ event: EPGEvent, _ ch: Channel) -> Bool {
+        scheduled.contains { $0.channelID == ch.id && $0.eventId == event.eventId && $0.start == event.start }
+    }
+
+    func scheduleRecording(_ event: EPGEvent, _ ch: Channel) {
+        let rec = ScheduledRecording(channelID: ch.id, epgKey: ch.epgKey, eventId: event.eventId,
+                                     title: "\(ch.name) - \(event.title)", start: event.start, end: event.end)
+        if !scheduled.contains(where: { $0.id == rec.id }) {
+            scheduled.append(rec)
+            saveScheduled()
+            say(trf("Scheduled: %@", event.title))
+        }
+    }
+
+    func cancelScheduled(_ id: String) {
+        scheduled.removeAll { $0.id == id }
+        saveScheduled()
+    }
+
+    private func loadScheduled() {
+        if let d = try? Data(contentsOf: scheduledURL),
+           let arr = try? JSONDecoder().decode([ScheduledRecording].self, from: d) {
+            scheduled = arr.filter { !$0.isPast }
+        }
+    }
+    private func saveScheduled() {
+        try? JSONEncoder().encode(scheduled).write(to: scheduledURL)
+    }
+
+    /// Called from the signal poll: start/stop scheduled recordings on time.
+    private func checkScheduled() {
+        let now = Date()
+        // drop finished entries
+        let expired = scheduled.filter { $0.isPast && $0.id != activeScheduledID }
+        if !expired.isEmpty { scheduled.removeAll { e in expired.contains { $0.id == e.id } }; saveScheduled() }
+
+        // stop an active scheduled recording once its window is over
+        if let aid = activeScheduledID, let rec = scheduled.first(where: { $0.id == aid }), !rec.isDue(at: now) {
+            stopRecording()
+            say(tr("Scheduled recording finished."))
+            scheduled.removeAll { $0.id == aid }
+            saveScheduled()
+            return
+        }
+        guard activeScheduledID == nil, recordingURL == nil, deviceState == .ready, !scanning, !boosting, !calibrating else { return }
+        guard let due = scheduled.first(where: { $0.isDue(at: now) }),
+              let ch = channels.first(where: { $0.id == due.channelID }) else { return }
+        activeScheduledID = due.id
+        if currentID != ch.id { play(ch) }
+        // give the tuner a moment to lock + select the service, then record
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.activeScheduledID == due.id, self.recordingURL == nil else { return }
+            self.beginRecording(title: due.title)
+        }
     }
 
     // MARK: - EPG

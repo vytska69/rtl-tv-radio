@@ -1,9 +1,9 @@
 /*
- * ism433 - runs the rtl_433 device decoders on the ISM channel. GPL-2.0-or-later
+ * ism433 - runs the rtl_433 device decoders on the ISM channel. GPL-3.0-or-later
  *
  * The package flow (AM/FM demod, auto level, envelope + four FSK pulse detectors, decoder
  * dispatch by priority) follows rtl_433's src/r_flow.c and src/r_api.c by Benjamin Larsson,
- * Christian Zuckschwerdt and contributors (GPL-2.0-or-later); the detectors, slicers and all
+ * Christian Zuckschwerdt and contributors (GPL-3.0-or-later); the detectors, slicers and all
  * device decoders are the unmodified rtl_433 sources in Vendor/rtl_433.
  */
 #include "ism433.h"

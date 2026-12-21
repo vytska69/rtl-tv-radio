@@ -1,5 +1,5 @@
 /*
- * ism - 433/868 MHz ISM band device decoder (OOK + FSK pulses). GPL-2.0-or-later
+ * ism - 433/868 MHz ISM band device decoder (OOK + FSK pulses). GPL-3.0-or-later
  */
 #include "ism.h"
 #include <stdio.h>

@@ -93,6 +93,24 @@ struct ReceiverSettings: View {
             Toggle(tr("Antenna power (bias-tee, 4.5 V)"), isOn: $biasTee)
                 .onChange(of: biasTee) { _, _ in engine.applyBias() }
             Text(tr("Only for active antennas or amplifiers. Never with a DC-shorted antenna.")).font(.caption).foregroundStyle(.secondary)
+            Divider()
+            HStack {
+                Text(tr("Frequency correction"))
+                Spacer()
+                Stepper(value: Binding(get: { engine.ppm }, set: { engine.setPPM($0) }), in: -200...200) {
+                    Text("\(engine.ppm) ppm").monospacedDigit()
+                }
+                .accessibilityLabel(tr("Frequency correction (ppm)"))
+                .accessibilityValue("\(engine.ppm)")
+                if engine.calibrating {
+                    ProgressView(value: Double(engine.calibrateProgress), total: 100).frame(width: 80)
+                    Button(tr("Cancel")) { engine.cancelCalibrate() }
+                } else {
+                    Button(tr("Calibrate")) { engine.calibratePPM() }
+                        .disabled(engine.current == nil || engine.deviceState != .ready)
+                }
+            }
+            Text(tr("Corrects the dongle's crystal error. Tune to a strong channel, then Calibrate. On a TCXO receiver (e.g. RTL-SDR Blog V4) this is usually near zero.")).font(.caption).foregroundStyle(.secondary)
             Button(tr("Copy device report")) { engine.makeDeviceReport() }
             Text(tr("Send this report so support for your receiver can be added.")).font(.caption).foregroundStyle(.secondary)
             Divider()

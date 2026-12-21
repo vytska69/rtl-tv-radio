@@ -140,8 +140,21 @@ struct EventDetail: View {
                 if !event.text.isEmpty {
                     Text(event.text).textSelection(.enabled)
                 }
-                if event.isOn(at: Date()) {
-                    Button(tr("Watch")) { engine.play(channel) }.controlSize(.large)
+                HStack {
+                    if event.isOn(at: Date()) {
+                        Button(tr("Watch")) { engine.play(channel) }.controlSize(.large)
+                    }
+                    if event.end > Date() {
+                        if engine.isScheduled(event, channel) {
+                            Button(tr("Cancel recording")) {
+                                engine.cancelScheduled(ScheduledRecording(channelID: channel.id, epgKey: channel.epgKey,
+                                    eventId: event.eventId, title: "", start: event.start, end: event.end).id)
+                            }.controlSize(.large)
+                        } else {
+                            Button(tr("Record this programme")) { engine.scheduleRecording(event, channel) }
+                                .controlSize(.large)
+                        }
+                    }
                 }
             }
             .padding()

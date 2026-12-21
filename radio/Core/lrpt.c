@@ -1,5 +1,5 @@
 /*
- * lrpt - Meteor-M LRPT weather satellite images. GPL-2.0-or-later
+ * lrpt - Meteor-M LRPT weather satellite images. GPL-3.0-or-later
  *
  * Chain: RRC (alpha 0.6) -> Gardner timing -> Costas/FLL carrier -> soft bits ->
  * sync (convolutionally encoded 0x1ACFFC1D, 8 phase/mirror cases) -> Viterbi K=7 r=1/2

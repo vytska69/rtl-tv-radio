@@ -3,6 +3,7 @@
  * Each time slot gives two 137-bit frames -> 2 x 240 = 480 samples (60 ms). GPL-3.0-or-later
  * (links OpenACELP, which is GPL-3.0-or-later).
  */
+#include "tetravoice_cfg.h"
 #ifdef TETRA_VOICE   /* needs vendor/openacelp (GPL-3.0-or-later), not shipped; see README */
 #include "tetraaudio.h"
 #include "openacelp.h"

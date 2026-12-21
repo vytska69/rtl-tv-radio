@@ -1,4 +1,4 @@
-/* flex - FLEX pager decoder (1600/3200/6400 bps, 2- and 4-level FSK). GPL-2.0-or-later */
+/* flex - FLEX pager decoder (1600/3200/6400 bps, 2- and 4-level FSK). GPL-3.0-or-later */
 #pragma once
 #include "digital.h"
 

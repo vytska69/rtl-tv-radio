@@ -1,5 +1,5 @@
 /*
- * flex - FLEX pager decoder. GPL-2.0-or-later
+ * flex - FLEX pager decoder. GPL-3.0-or-later
  *
  * Written from the protocol description; field layouts cross-checked against multimon-ng
  * (whose code is GPL-3 and is not copied here) and tested with its independent FLEX generator.

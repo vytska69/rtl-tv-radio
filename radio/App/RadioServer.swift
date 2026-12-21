@@ -147,6 +147,7 @@ final class RadioServer {
             case "/api/scan/am": if let band = AMBand.all.first(where: { $0.id == qy["band"] }) { e.scanAM(band) }
             case "/api/scan/all": e.scanAllBands(hf: b("hf") ?? false, vhfuhf: b("vhf") ?? true, readRDS: true, threshold: 12)
             case "/api/scan/digital": if let m = qy["m"].flatMap(Int.init).flatMap(Mode.init(rawValue:)) { e.scanDigital(m) }
+            case "/api/scan/mobile": e.scanMobile()
             case "/api/cancel": e.cancelBusy()
             case "/api/optimizegain": e.optimizeGain()
             case "/api/memory/save": e.saveMemory(name: (qy["name"] ?? "").isEmpty ? nil : qy["name"])
@@ -167,6 +168,7 @@ final class RadioServer {
                 if let v = b("eq") { e.fmEQ = v }
                 if let v = b("ims") { e.fmIMS = v }
                 if let v = b("softmute") { e.softMute = v }
+                if let s = qy["hiss"], let v = Int(s) { e.fmHiss = max(0, min(2, v)) }
                 if let v = b("adaptive") { e.adaptiveFM = v }
                 if let v = b("stereo") { e.stereoOn = v }
                 if let v = b("macMuted") { e.muted = v }
@@ -191,11 +193,13 @@ final class RadioServer {
                 "rds": ["ps": r.ps, "rt": r.rt, "pty": ptyName(r.pty), "clock": r.clock, "pi": r.hasPI ? String(format: "%04X", r.pi) : ""],
                 "settings": ["gainAuto": d.object(forKey: "gainAuto") as? Bool ?? true, "gainDB": d.object(forKey: "gainDB") as? Double ?? 30,
                              "biasTee": d.bool(forKey: "biasTee"), "nr": e.nrLevel, "nb": e.noiseBlanker, "sam": e.syncAM,
-                             "eq": e.fmEQ, "ims": e.fmIMS, "softmute": e.softMute, "adaptive": e.adaptiveFM, "stereo": e.stereoOn,
+                             "eq": e.fmEQ, "ims": e.fmIMS, "softmute": e.softMute, "hiss": e.fmHiss, "adaptive": e.adaptiveFM, "stereo": e.stereoOn,
                              "macMuted": e.muted, "squelch": e.squelch],
                 "memories": e.memories.map { ["id": $0.id.uuidString, "name": $0.name, "freq": formatFreq($0.freq), "mode": $0.mode.label] },
                 "results": results,
-                "digital": e.digitalStations.map { ["hz": $0.freq, "title": $0.title, "detail": $0.detail, "clear": $0.clear] },
+                "messages": e.messages.prefix(30).map { ["tag": $0.tag, "text": $0.text] },
+                "digital": e.digitalStations.map { ["hz": $0.freq, "title": $0.title, "detail": $0.detail, "clear": $0.clear, "decoded": $0.decoded, "level": $0.level] as [String: Any] },
+                "stations": e.stations.map { ["hz": $0.freq, "band": $0.band, "level": $0.level, "listenable": $0.listenable] },
                 "status": e.statusText(),
             ]
             self.q.async { reply("200 OK", "application/json", self.json(o)) }

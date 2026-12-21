@@ -32,4 +32,4 @@ Klavišai: Ctrl+↑/↓ kanalas, skaičiai – kanalo numeris, Ctrl+G TV program
 Ctrl+R įrašyti, Ctrl+K paieška, Ctrl+M nutildyti, Ctrl+Alt+↑/↓ garsumas, F11 visas ekranas.
 Rankinėje paieškoje: ←/→ – kitas dažnis, Alt+←/→ – ieškoti kitos transliacijos.
 
-License: GPL-2.0-or-later. Includes FFmpeg (LGPL), libusb (LGPL), UsbDk (Apache 2.0), .NET runtime (MIT).
+License: GPL-3.0-or-later. Includes FFmpeg (LGPL), libusb (LGPL), UsbDk (Apache 2.0), .NET runtime (MIT).

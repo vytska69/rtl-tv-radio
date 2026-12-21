@@ -46,8 +46,12 @@ needs a signal of about 21–22 dB MER with this chip.
 * Signal boost: per-multiplex receiver optimisation (tuner gain stages, image rejection, LO offset, IF filter, demodulator loops and
   interference cancellers), stored per frequency. Helps against overload; it cannot add signal the antenna does not deliver.
 * FFT mode / guard interval preset learned from a strong multiplex for weak ones.
-* Picture in the window or full screen, audio tracks (audio description), DVB subtitles, 7-day TV guide, "now on all channels",
+* Picture in the window or full screen, audio tracks (languages, audio description — alternate tracks are picked up as soon as they
+  carry data, so the menu no longer stays greyed out on a second language), DVB subtitles, 7-day TV guide, "now on all channels",
   recording to `.ts`, favourites, rename / reorder, device report for unsupported dongles, keeps the display awake while watching.
+* Timer recording from the TV guide: pick a programme and "Record this programme"; the receiver tunes and records it at its start.
+* Frequency (crystal) calibration: measures the dongle's ppm error on a strong channel and applies it, or set the ppm by hand
+  (on a TCXO receiver such as the RTL-SDR Blog V4 it is usually near zero).
 * iPhone remote, laid out like the Mac app: picture, now/next with progress, channel list with filter, search, favourites and the
   programme on air; control everything – channels, TV guide, automatic and manual scan, gain, bias-T, signal boost, recording on
   the Mac, receiver state and device report. Full screen in landscape.
@@ -87,12 +91,15 @@ Command line tool: `make` in the repository root. Experiments and measurements: 
 
 ## License
 
-GPL-2.0-or-later. Includes librtlsdr (GPL-2.0+, RTL-SDR Blog fork), register values from the Linux kernel drivers (GPL-2.0+),
-FFmpeg (LGPL/GPL), libusb (LGPL-2.1), LibVLC (LGPL-2.1, Android), UsbDk (Apache-2.0, Windows), libwdi wdi-simple (LGPL-3.0,
-Windows WinUSB installer), RDS character table from redsea (MIT).
-RTL Radio decoders include device decoders from rtl_433 (GPL-2.0-or-later, `vendor/rtl_433`).
+GPL-3.0-or-later (until 2026-12-21 the project was GPL-2.0-or-later). Includes librtlsdr (GPL-2.0+, RTL-SDR Blog fork),
+register values from the Linux kernel drivers (GPL-2.0+), FFmpeg (LGPL/GPL), libusb (LGPL-2.1), LibVLC (LGPL-2.1, Android),
+UsbDk (Apache-2.0, Windows), libwdi wdi-simple (LGPL-3.0, Windows WinUSB installer), RDS character table from redsea (MIT).
+RTL Radio decoders include device decoders from rtl_433 (GPL-2.0-or-later, `vendor/rtl_433`), FAAD2 2.11.4 for DAB+ audio
+(GPL-2.0-or-later, `vendor/faad2`; "Code from FAAD2 is copyright (c) Nero AG, www.nero.com") and mbelib for DMR speech
+(ISC, `radio/Core/mbe`, see `COPYRIGHT-mbelib.txt`); the DMR AMBE interleave table is from DSD (ISC).
+All of these licences are compatible with GPL-3.0-or-later.
 
 TETRA speech output (optional, off by default): clear TETRA calls can be turned into audio with the
-OpenACELP codec, which is GPL-3.0-or-later and therefore not included here. To build with it, put OpenACELP
+OpenACELP codec (GPL-3.0-or-later, compatible with this project's licence). To build with it, put OpenACELP
 in `vendor/openacelp`, add `../vendor/openacelp/src` to the sources and `../vendor/openacelp/include` to the
-header paths in `radio/project.yml`, and define `TETRA_VOICE`. An app built that way is distributed under GPL-3.0.
+header paths in `radio/project.yml`, and define `TETRA_VOICE`.

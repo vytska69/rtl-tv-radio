@@ -21,12 +21,12 @@ targets:
       base:
         PRODUCT_NAME: "RTL TV"
         PRODUCT_BUNDLE_IDENTIFIER: lt.rtltv.app
-        MARKETING_VERSION: "1.1.1"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "2.0"
+        CURRENT_PROJECT_VERSION: "4"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "RTL TV"
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.entertainment
-        INFOPLIST_KEY_NSHumanReadableCopyright: "GPL-2.0-or-later"
+        INFOPLIST_KEY_NSHumanReadableCopyright: "GPL-3.0-or-later"
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "RTL TV shares the TV picture with your iPhone on the home network."
         SWIFT_OBJC_BRIDGING_HEADER: App/Bridging.h
         HEADER_SEARCH_PATHS: ["$(SRCROOT)/../vendor/rtlsdr", "/opt/homebrew/include", "/opt/homebrew/include/libusb-1.0"]

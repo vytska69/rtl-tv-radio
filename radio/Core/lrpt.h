@@ -1,6 +1,6 @@
 /*
  * lrpt - Meteor-M LRPT weather satellite images (137.1 / 137.9 MHz, 72 ksym/s QPSK or OQPSK).
- * GPL-2.0-or-later
+ * GPL-3.0-or-later
  */
 #ifndef LRPT_H
 #define LRPT_H

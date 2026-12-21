@@ -3,7 +3,7 @@
  * From ETSI EN 300 395-2 V1.3.3 clause 5.4-5.5: two 137-bit speech frames per time slot
  * are encoded together (274 type-1 bits -> 286 type-2 -> 432 type-3/4). This recovers the
  * two speech frames from the 432 descrambled type-4 soft bits; the ACELP codec (OpenACELP)
- * then turns each 137-bit frame into 240 PCM samples. GPL-2.0-or-later.
+ * then turns each 137-bit frame into 240 PCM samples. GPL-3.0-or-later.
  *
  * Air-interface encryption is applied to the type-1 bits before channel coding, so the CRC
  * here still passes on an encrypted call (the speech bits are then ciphertext).

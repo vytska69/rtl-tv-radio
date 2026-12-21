@@ -1,4 +1,4 @@
-/* JNI bridge for RTL Radio (Android) – wraps radio/Core/sdrcore. GPL-2.0-or-later */
+/* JNI bridge for RTL Radio (Android) – wraps radio/Core/sdrcore. GPL-3.0-or-later */
 #include <jni.h>
 #include <string.h>
 #include <stdio.h>
