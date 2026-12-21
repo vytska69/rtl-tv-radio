@@ -64,6 +64,39 @@ public class SettingsActivity extends Activity {
         root.addView(gain);
         root.addView(check(R.string.bias, e.bias(), v -> { p.edit().putBoolean("bias", v).apply(); e.applyBias(); }));
 
+        // frequency (crystal) correction
+        TextView ppmLabel = new TextView(this);
+        ppmLabel.setText(R.string.ppm_title);
+        root.addView(ppmLabel);
+        android.widget.LinearLayout ppmRow = new android.widget.LinearLayout(this);
+        android.widget.EditText ppmEdit = new android.widget.EditText(this);
+        ppmEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        ppmEdit.setText(String.valueOf(e.ppm()));
+        ppmEdit.setContentDescription(getString(R.string.ppm_title));
+        ppmEdit.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        Runnable applyPpm = () -> { try { e.setPpm(Integer.parseInt(ppmEdit.getText().toString().trim())); } catch (Exception ignored) { } ppmEdit.setText(String.valueOf(e.ppm())); };
+        ppmEdit.setOnEditorActionListener((v, a, ev) -> { applyPpm.run(); return false; });
+        ppmEdit.setOnFocusChangeListener((v, has) -> { if (!has) applyPpm.run(); });
+        Button minus = new Button(this);
+        minus.setText("−"); minus.setContentDescription(getString(R.string.decrease));
+        minus.setOnClickListener(v -> { e.setPpm(e.ppm() - 1); ppmEdit.setText(String.valueOf(e.ppm())); });
+        Button plus = new Button(this);
+        plus.setText("+"); plus.setContentDescription(getString(R.string.increase));
+        plus.setOnClickListener(v -> { e.setPpm(e.ppm() + 1); ppmEdit.setText(String.valueOf(e.ppm())); });
+        ppmRow.addView(minus);
+        ppmRow.addView(ppmEdit, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+        ppmRow.addView(plus);
+        root.addView(ppmRow);
+        calBtn = new Button(this);
+        calBtn.setAllCaps(false);
+        calBtn.setOnClickListener(v -> { if (e.calibrating) e.cancelCalibrate(); else e.calibratePpm(); });
+        root.addView(calBtn);
+        TextView ppmHelp = new TextView(this);
+        ppmHelp.setText(R.string.ppm_help);
+        root.addView(ppmHelp);
+        ppmEditRef = ppmEdit;
+        updateCal();
+
         Button report = new Button(this);
         report.setText(R.string.report);
         report.setAllCaps(false);
@@ -75,6 +108,19 @@ public class SettingsActivity extends Activity {
         Insets.apply(sv);
         setContentView(sv);
     }
+
+    private Button calBtn;
+    private android.widget.EditText ppmEditRef;
+    private final Engine.Listener calListener = this::updateCal;
+    private void updateCal() {
+        Engine e = Engine.get();
+        if (calBtn == null) return;
+        calBtn.setText(e.calibrating ? getString(R.string.cancel) + " (" + e.calibrateProgress + " %)" : getString(R.string.calibrate));
+        calBtn.setEnabled(e.calibrating || e.current() != null);
+        if (!e.calibrating && ppmEditRef != null && !ppmEditRef.hasFocus()) ppmEditRef.setText(String.valueOf(e.ppm()));
+    }
+    @Override protected void onStart() { super.onStart(); Engine.get().addListener(calListener); updateCal(); }
+    @Override protected void onStop() { Engine.get().removeListener(calListener); super.onStop(); }
 
     interface BoolCb { void set(boolean v); }
 

@@ -39,6 +39,7 @@ public class Settings
     public int ScanBw { get; set; } = 8;
     public string TunerBand { get; set; } = "uhf";
     public bool AutoBoost { get; set; } = false;
+    public int Ppm { get; set; }
     public bool PreferUsbDk { get; set; }
 }
 
@@ -159,7 +160,7 @@ public sealed class Engine : INotifyPropertyChanged
         signalTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         signalTimer.Tick += (_, _) => PollSignal();
         epgTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
-        epgTimer.Tick += (_, _) => PollEpg();
+        epgTimer.Tick += (_, _) => { PollEpg(); CheckScheduled(); };
         speakTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         speakTimer.Tick += (_, _) => { if (SpeakSignal) Say(Signal.Summary, true); };
     }
@@ -190,6 +191,7 @@ public sealed class Engine : INotifyPropertyChanged
         LoadChannels();
         LoadProfiles();
         LoadEpg();
+        LoadScheduled();
         OpenDevice();
         signalTimer.Start();
         epgTimer.Start();
@@ -285,6 +287,7 @@ public sealed class Engine : INotifyPropertyChanged
             }
             if (c == IntPtr.Zero) errStr = best;
             ctx = c;
+            if (c != IntPtr.Zero && ppmSaved != 0) Native.dvb_set_ppm(c, ppmSaved);
             UI(() =>
             {
                 Devices = names;
@@ -897,10 +900,15 @@ public sealed class Engine : INotifyPropertyChanged
     {
         if (RecordingPath != null) { StopRecording(); return; }
         if (Current is not { } ch || PlayState is not (PlayState.Playing or PlayState.Tuning)) return;
-        var folder = RecordingsFolder;
-        Directory.CreateDirectory(folder);
         var title = ch.Name;
         if (NowNext(ch).now is { } now) title += " - " + now.Title;
+        BeginRecording(title);
+    }
+
+    void BeginRecording(string title)
+    {
+        var folder = RecordingsFolder;
+        Directory.CreateDirectory(folder);
         foreach (var c in Path.GetInvalidFileNameChars()) title = title.Replace(c, '-');
         var path = Path.Combine(folder, $"{title} {DateTime.Now:yyyy-MM-dd HH.mm}.ts");
         Q(() =>
@@ -915,8 +923,149 @@ public sealed class Engine : INotifyPropertyChanged
     {
         if (RecordingPath == null) return;
         RecordingPath = null;
+        activeScheduledId = null;
         Q(() => { if (ctx != IntPtr.Zero) Native.dvb_record_stop(ctx); });
     }
+
+    // ---- scheduled recordings (TV guide timer) ----
+    public List<ScheduledRecording> Scheduled { get; private set; } = new();
+    public event Action? ScheduledChanged;
+    string? activeScheduledId;
+    static string ScheduledPath => Path.Combine(DataDir, "scheduled.json");
+
+    public bool IsScheduled(EpgEvent ev, Channel ch) =>
+        Scheduled.Any(s => s.ChannelId == ch.Id && s.EventId == ev.EventId && s.Start == ev.Start);
+
+    public void ScheduleRecording(EpgEvent ev, Channel ch)
+    {
+        var rec = new ScheduledRecording { ChannelId = ch.Id, EpgKey = ch.EpgKey, EventId = ev.EventId,
+            Title = $"{ch.Name} - {ev.Title}", Start = ev.Start, End = ev.End };
+        if (Scheduled.Any(s => s.Id == rec.Id)) return;
+        Scheduled.Add(rec);
+        Scheduled.Sort((a, b) => a.Start.CompareTo(b.Start));
+        SaveScheduled();
+        Say(L10n.F("Scheduled: {0}", ev.Title));
+    }
+
+    public void CancelScheduled(EpgEvent ev, Channel ch)
+    {
+        Scheduled.RemoveAll(s => s.ChannelId == ch.Id && s.EventId == ev.EventId && s.Start == ev.Start);
+        SaveScheduled();
+        Say(L10n.T("Recording cancelled."));
+    }
+
+    public void CancelScheduled(string id)
+    {
+        if (id == activeScheduledId) StopRecording();
+        Scheduled.RemoveAll(s => s.Id == id);
+        SaveScheduled();
+    }
+
+    void LoadScheduled()
+    {
+        try
+        {
+            if (File.Exists(ScheduledPath))
+                Scheduled = (JsonSerializer.Deserialize<List<ScheduledRecording>>(File.ReadAllText(ScheduledPath)) ?? new())
+                    .Where(s => !s.IsPast).ToList();
+        }
+        catch { Scheduled = new(); }
+    }
+
+    void SaveScheduled()
+    {
+        try { File.WriteAllText(ScheduledPath, JsonSerializer.Serialize(Scheduled)); } catch { }
+        ScheduledChanged?.Invoke();
+    }
+
+    /// Called every few seconds: start / stop scheduled recordings on time.
+    void CheckScheduled()
+    {
+        var now = DateTime.UtcNow;
+        if (Scheduled.RemoveAll(s => s.IsPast && s.Id != activeScheduledId) > 0) SaveScheduled();
+        if (activeScheduledId is { } aid)
+        {
+            var rec = Scheduled.FirstOrDefault(s => s.Id == aid);
+            if (rec == null || !rec.IsDue(now))
+            {
+                StopRecording();
+                Say(L10n.T("Scheduled recording finished."));
+                Scheduled.RemoveAll(s => s.Id == aid);
+                SaveScheduled();
+            }
+            return;
+        }
+        if (RecordingPath != null || DeviceState != DeviceState.Ready || Scanning || Boosting || Calibrating) return;
+        var due = Scheduled.FirstOrDefault(s => s.IsDue(now));
+        if (due == null) return;
+        var ch = Channels.FirstOrDefault(c => c.Id == due.ChannelId);
+        if (ch == null) return;
+        activeScheduledId = due.Id;
+        if (CurrentId != ch.Id) Play(ch);
+        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        t.Tick += (_, _) =>
+        {
+            t.Stop();
+            if (activeScheduledId == due.Id && RecordingPath == null) BeginRecording(due.Title);
+        };
+        t.Start();
+    }
+
+    // ---- frequency (crystal) correction ----
+    int ppmSaved => S.Ppm;
+    public int Ppm => S.Ppm;
+    bool calibrating;
+    public bool Calibrating { get => calibrating; set => Set(ref calibrating, value); }
+    int calibrateProgress;
+    public int CalibrateProgress { get => calibrateProgress; set => Set(ref calibrateProgress, value); }
+    Native.BoostCb? calibrateCbKeep;
+
+    public void SetPpm(int value)
+    {
+        int v = Math.Clamp(value, -200, 200);
+        S.Ppm = v;
+        SaveSettings();
+        Raise(nameof(Ppm));
+        Q(() => { if (ctx != IntPtr.Zero) Native.dvb_set_ppm(ctx, v); });
+    }
+
+    /// Measure the dongle's crystal error on the current (strong) multiplex and apply it (~30 s).
+    public void CalibratePpm()
+    {
+        if (DeviceState != DeviceState.Ready || Calibrating || Boosting || Scanning || Current is not { } cur) return;
+        uint freq = cur.Freq, bw = cur.Bw;
+        Calibrating = true;
+        CalibrateProgress = 0;
+        Say(L10n.T("Measuring the frequency error, this takes about half a minute…"));
+        System.Runtime.InteropServices.Marshal.WriteInt32(boostCancel, 0);
+        calibrateCbKeep = (_, pct) => UI(() => CalibrateProgress = pct);
+        var was = cur;
+        Q(() =>
+        {
+            if (ctx == IntPtr.Zero) { UI(() => Calibrating = false); return; }
+            Native.dvb_select_service(ctx, -1, IntPtr.Zero, IntPtr.Zero);
+            if (player != IntPtr.Zero) { Native.player_destroy(player); player = IntPtr.Zero; }
+            tunedFreq = 0;
+            int r = Native.dvb_calibrate_ppm(ctx, freq, bw, out int got, boostCancel, calibrateCbKeep!, IntPtr.Zero);
+            bool cancelled = System.Runtime.InteropServices.Marshal.ReadInt32(boostCancel) != 0;
+            Log($"calibrate {freq} -> {r}: {got} ppm");
+            UI(() =>
+            {
+                Calibrating = false;
+                if (r == 1)
+                {
+                    S.Ppm = got;
+                    SaveSettings();
+                    Raise(nameof(Ppm));
+                    Say(L10n.F("Frequency calibrated: {0} ppm.", got));
+                }
+                else if (!cancelled) Say(L10n.T("Could not calibrate: no clear signal on this channel."));
+                if (CurrentId == was.Id) Play(was);
+            });
+        });
+    }
+
+    public void CancelCalibrate() => System.Runtime.InteropServices.Marshal.WriteInt32(boostCancel, 1);
 
     // ---- EPG ----
     public (EpgEvent? now, EpgEvent? next) NowNext(Channel ch)

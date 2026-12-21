@@ -57,6 +57,21 @@ public class EpgEvent
     }
 }
 
+/// A programme picked in the TV guide to be recorded at its time (times in UTC).
+public class ScheduledRecording
+{
+    public string ChannelId { get; set; } = "";
+    public string EpgKey { get; set; } = "";
+    public ushort EventId { get; set; }
+    public string Title { get; set; } = "";
+    public DateTime Start { get; set; }
+    public DateTime End { get; set; }
+    [JsonIgnore] public string Id => $"{ChannelId}-{EventId}-{new DateTimeOffset(DateTime.SpecifyKind(Start, DateTimeKind.Utc)).ToUnixTimeSeconds()}";
+    public bool IsDue(DateTime utc) => Start <= utc && utc < End;
+    [JsonIgnore] public bool IsPast => End < DateTime.UtcNow;
+    public override string ToString() => $"{Start.ToLocalTime():ddd HH:mm}–{End.ToLocalTime():HH:mm}  {Title}";
+}
+
 public class SignalInfo
 {
     public bool Locked, HasSignal;

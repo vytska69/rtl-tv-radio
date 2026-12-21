@@ -97,6 +97,9 @@ internal static unsafe class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void dvb_set_tuning(IntPtr c, ref Tuning t);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "dvb_set_tuning")] public static extern void dvb_clear_tuning(IntPtr c, IntPtr zero);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvb_boost(IntPtr c, uint freq, uint bw, out Tuning t, IntPtr cancel, BoostCb cb, IntPtr user);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvb_get_ppm(IntPtr c);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void dvb_set_ppm(IntPtr c, int ppm);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvb_calibrate_ppm(IntPtr c, uint freq, uint bw, out int ppm, IntPtr cancel, BoostCb cb, IntPtr user);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void dvb_get_signal(IntPtr c, out Signal s);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void dvb_restart_acquisition(IntPtr c);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvb_wait_services(IntPtr c, int timeoutMs);

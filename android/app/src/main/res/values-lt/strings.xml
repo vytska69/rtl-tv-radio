@@ -123,4 +123,17 @@
     <string name="aim_voice_energy">energija %1$s dB</string>
     <string name="aim_voice_none">nėra signalo</string>
     <string name="aim_tone_off">Nukreipimo garsas išjungtas</string>
+    <string name="ppm_title">Dažnio korekcija (ppm)</string>
+    <string name="ppm_help">Pataiso imtuvo kvarco paklaidą. Prisiderinkite prie stipraus kanalo ir spauskite Kalibruoti. TCXO imtuve (pvz. RTL-SDR Blog V4) ji paprastai artima nuliui.</string>
+    <string name="calibrate">Kalibruoti</string>
+    <string name="calibrate_start">Matuojama dažnio paklaida, tai užtrunka apie pusę minutės…</string>
+    <string name="calibrate_done">Dažnis sukalibruotas: %1$d ppm.</string>
+    <string name="calibrate_failed">Nepavyko sukalibruoti: šiame kanale nėra aiškaus signalo.</string>
+    <string name="decrease">Sumažinti</string>
+    <string name="increase">Padidinti</string>
+    <string name="record_programme">Įrašyti šią laidą</string>
+    <string name="cancel_recording">Atšaukti įrašymą</string>
+    <string name="scheduled_fmt">Suplanuota: %1$s</string>
+    <string name="scheduled_finished">Suplanuotas įrašymas baigtas.</string>
+    <string name="recording_cancelled">Įrašymas atšauktas.</string>
 </resources>

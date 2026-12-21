@@ -231,6 +231,7 @@ public sealed class EpgWindow : Window
     readonly TextBox detail = Ui.ReadOnlyText();
     readonly TextBlock progress = new() { Margin = new Thickness(6), VerticalAlignment = VerticalAlignment.Center };
     readonly Button grabBtn;
+    readonly Button recordBtn;
 
     public EpgWindow(Engine engine)
     {
@@ -273,7 +274,8 @@ public sealed class EpgWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(channels, 0); Grid.SetColumn(events, 1);
         var right = new DockPanel();
-        var watch = Ui.Row(Ui.Btn(L10n.T("Watch"), WatchSelected));
+        recordBtn = Ui.Btn(L10n.T("Record this programme"), ToggleSchedule);
+        var watch = Ui.Row(Ui.Btn(L10n.T("Watch"), WatchSelected), recordBtn);
         DockPanel.SetDock(watch, Dock.Bottom);
         right.Children.Add(watch);
         right.Children.Add(detail);
@@ -285,8 +287,9 @@ public sealed class EpgWindow : Window
         Content = dock;
 
         e.EpgChanged += Refresh;
+        e.ScheduledChanged += ShowDetail;
         e.PropertyChanged += OnChanged;
-        Closed += (_, _) => { e.EpgChanged -= Refresh; e.PropertyChanged -= OnChanged; };
+        Closed += (_, _) => { e.EpgChanged -= Refresh; e.ScheduledChanged -= ShowDetail; e.PropertyChanged -= OnChanged; };
         Loaded += (_, _) => { Refresh(); events.Focus(); };
     }
 
@@ -333,6 +336,11 @@ public sealed class EpgWindow : Window
     void ShowDetail()
     {
         EpgEvent? ev = events.SelectedItem as EpgEvent ?? (events.SelectedItem as NowRow)?.Now;
+        var evCh = SelectedChannel();
+        bool canRec = ev != null && evCh != null && ev.End > DateTime.UtcNow;
+        recordBtn.IsEnabled = canRec;
+        bool sched = canRec && e.IsScheduled(ev!, evCh!);
+        recordBtn.Content = sched ? L10n.T("Cancel recording") : L10n.T("Record this programme");
         if (ev == null) { detail.Text = ""; return; }
         var lines = new List<string>
         {
@@ -341,8 +349,20 @@ public sealed class EpgWindow : Window
         };
         if (ev.Genre.Length > 0) lines.Add(ev.Genre);
         if (ev.Rating > 0) lines.Add(L10n.F("Age {0}+", ev.Rating));
+        if (sched) lines.Add(L10n.F("Scheduled: {0}", L10n.T("Record this programme")));
         if (ev.Text.Length > 0) lines.Add("\n" + ev.Text);
         detail.Text = string.Join("\n", lines);
+    }
+
+    Channel? SelectedChannel() => events.SelectedItem is NowRow nr ? nr.Ch : (channels.SelectedItem as ChannelRow)?.Ch;
+
+    void ToggleSchedule()
+    {
+        EpgEvent? ev = events.SelectedItem as EpgEvent ?? (events.SelectedItem as NowRow)?.Now;
+        var ch = SelectedChannel();
+        if (ev == null || ch == null || ev.End <= DateTime.UtcNow) return;
+        if (e.IsScheduled(ev, ch)) e.CancelScheduled(ev, ch); else e.ScheduleRecording(ev, ch);
+        ShowDetail();
     }
 
     void WatchSelected()
@@ -402,6 +422,31 @@ public sealed class SettingsWindow : Window
         p.Children.Add(Ui.Row(Ui.Label(L10n.T("Gain")), gain, gainText));
         p.Children.Add(Ui.Check(L10n.T("Antenna power (bias-tee, 4.5 V)"), e.S.BiasTee, v => { e.S.BiasTee = v; e.ApplyBias(); }));
         p.Children.Add(Ui.Label(L10n.T("Only for active antennas or amplifiers. Never with a DC-shorted antenna."), 11));
+        var ppmBox = new TextBox { Text = e.Ppm.ToString(CultureInfo.InvariantCulture), Width = 70 };
+        AutomationProperties.SetName(ppmBox, L10n.T("Frequency correction (ppm)"));
+        void applyPpm() { if (int.TryParse(ppmBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v)) e.SetPpm(v); ppmBox.Text = e.Ppm.ToString(CultureInfo.InvariantCulture); }
+        ppmBox.LostFocus += (_, _) => applyPpm();
+        ppmBox.KeyDown += (_, k) => { if (k.Key == Key.Enter) applyPpm(); };
+        var minus = Ui.Btn("−", () => { e.SetPpm(e.Ppm - 1); ppmBox.Text = e.Ppm.ToString(CultureInfo.InvariantCulture); });
+        AutomationProperties.SetName(minus, L10n.T("Decrease"));
+        var plus = Ui.Btn("+", () => { e.SetPpm(e.Ppm + 1); ppmBox.Text = e.Ppm.ToString(CultureInfo.InvariantCulture); });
+        AutomationProperties.SetName(plus, L10n.T("Increase"));
+        var calProgress = new TextBlock { Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var calBtn = Ui.Btn(e.Calibrating ? L10n.T("Cancel") : L10n.T("Calibrate"), () => { if (e.Calibrating) e.CancelCalibrate(); else e.CalibratePpm(); });
+        calBtn.IsEnabled = e.Current != null;
+        PropertyChangedEventHandler onCal = (_, a) =>
+        {
+            if (a.PropertyName is nameof(Engine.Calibrating) or nameof(Engine.CalibrateProgress) or nameof(Engine.Ppm))
+            {
+                calBtn.Content = e.Calibrating ? L10n.T("Cancel") : L10n.T("Calibrate");
+                calProgress.Text = e.Calibrating ? $"{e.CalibrateProgress} %" : "";
+                if (!ppmBox.IsKeyboardFocused) ppmBox.Text = e.Ppm.ToString(CultureInfo.InvariantCulture);
+            }
+        };
+        e.PropertyChanged += onCal;
+        Closed += (_, _) => e.PropertyChanged -= onCal;
+        p.Children.Add(Ui.Row(Ui.Label(L10n.T("Frequency correction (ppm)")), minus, ppmBox, plus, calBtn, calProgress));
+        p.Children.Add(Ui.Label(L10n.T("Corrects the dongle's crystal error. Tune to a strong channel, then Calibrate. On a TCXO receiver (e.g. RTL-SDR Blog V4) this is usually near zero."), 11));
         var close = Ui.Btn(L10n.T("Close"), Close);
         close.IsCancel = true;
         var r = Ui.Row(close);

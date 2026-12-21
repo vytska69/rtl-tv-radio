@@ -35,11 +35,20 @@ struct RState: Decodable {
     var session: String?
     var now: String?
     var next: String?
+    struct Sched: Decodable, Identifiable { var sid: String; var title: String; var start: Double; var end: Double; var id: String { sid } }
+    var ppm: Int?
+    var calibrating: Bool?
+    var calibrateProgress: Int?
+    var scheduled: [Sched]?
+    var audioTracks: [String]?
+    var audio: Int?
 }
 
 struct REvent: Decodable, Identifiable {
     var start: Double; var duration: Int; var title: String; var text: String; var now: Bool
+    var eventId: Int? = nil; var scheduled: Bool? = nil; var sid: String? = nil
     var id: String { "\(start)-\(title)" }
+    var end: Double { start + Double(duration) }
     var time: String {
         let f = DateFormatter(); f.dateFormat = "HH:mm"
         let a = Date(timeIntervalSince1970: start), b = a.addingTimeInterval(Double(duration))
@@ -57,6 +66,12 @@ extension Client {
             if let s: RState = try? await get(rel, timeout: 10) { state = s }
         }
     }
+}
+
+func schedTime(_ r: RState.Sched) -> String {
+    let f = DateFormatter(); f.locale = Locale(identifier: L10n.lt ? "lt_LT" : "en_GB"); f.dateFormat = "EEE HH:mm"
+    let g = DateFormatter(); g.dateFormat = "HH:mm"
+    return "\(f.string(from: Date(timeIntervalSince1970: r.start)))–\(g.string(from: Date(timeIntervalSince1970: r.end)))"
 }
 
 // MARK: - Receiver tab: signal, gain, bias-T, boost, recording, device
@@ -117,6 +132,39 @@ struct ReceiverView: View {
                 if s.recording == true, let since = s.recordingSince, since > 0 {
                     Text(trf("Recording since %@", DateFormatter.localizedString(from: Date(timeIntervalSince1970: since), dateStyle: .none, timeStyle: .short)))
                 }
+            }
+            Section(tr("Scheduled recordings")) {
+                let list = s.scheduled ?? []
+                if list.isEmpty { Text(tr("Nothing scheduled. Pick a programme in the TV guide.")).foregroundStyle(.secondary) }
+                ForEach(list) { r in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(r.title)
+                            Text(schedTime(r)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(tr("Cancel recording")) { c.call("/api/schedule/cancel", ["sid": r.sid]) }
+                            .buttonStyle(.borderless)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAction(named: tr("Cancel recording")) { c.call("/api/schedule/cancel", ["sid": r.sid]) }
+                }
+            }
+            Section(tr("Frequency correction (ppm)")) {
+                let ppm = s.ppm ?? 0
+                Stepper(value: Binding(get: { ppm }, set: { c.call("/api/ppm/set", ["ppm": String($0)]) }), in: -200...200) {
+                    Text("\(ppm) ppm")
+                }
+                .accessibilityLabel(tr("Frequency correction (ppm)"))
+                .accessibilityValue("\(ppm)")
+                if s.calibrating == true {
+                    ProgressView(value: Double(s.calibrateProgress ?? 0), total: 100) { Text(tr("Measuring the frequency error, this takes about half a minute…")) }
+                    Button(tr("Cancel")) { c.call("/api/ppm/cancel") }
+                } else {
+                    Button(tr("Calibrate")) { c.call("/api/ppm/calibrate") }.disabled(s.channel == nil)
+                }
+                Text(tr("Corrects the dongle's crystal error. Tune to a strong channel, then Calibrate. On a TCXO receiver (e.g. RTL-SDR Blog V4) this is usually near zero."))
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section(tr("Mac sound")) {
                 Toggle(tr("Mute on the Mac"), isOn: Binding(get: { s.settings?.muted ?? false }, set: { c.call("/api/set", ["muted": $0 ? "1" : "0"]) }))
@@ -262,9 +310,10 @@ struct GuideView: View {
                         VStack(alignment: .leading) {
                             Text("\(e.time)  \(e.title)").fontWeight(e.now ? .semibold : .regular)
                             if e.now { Text(tr("Now")).font(.caption).foregroundStyle(.secondary) }
+                            if e.scheduled == true { Text(tr("Recording scheduled")).font(.caption).foregroundStyle(.red) }
                         }
                     }
-                    .accessibilityLabel("\(e.time), \(e.title)\(e.now ? ", " + tr("Now") : "")")
+                    .accessibilityLabel("\(e.time), \(e.title)\(e.now ? ", " + tr("Now") : "")\(e.scheduled == true ? ", " + tr("Recording scheduled") : "")")
                 }
             }
         }
@@ -279,6 +328,18 @@ struct GuideView: View {
                     Text(e.text.isEmpty ? e.title : e.text)
                     if e.now, let ch = c.channels.first(where: { $0.id == channelID }) {
                         Button(tr("Watch")) { open = nil; c.play(ch) }.buttonStyle(.borderedProminent)
+                    }
+                    if e.end > Date().timeIntervalSince1970, let eid = e.eventId {
+                        if e.scheduled == true, let sid = e.sid, !sid.isEmpty {
+                            Button(tr("Cancel recording")) { c.call("/api/schedule/cancel", ["sid": sid]); open = nil; reloadSoon() }
+                                .buttonStyle(.bordered)
+                        } else {
+                            Button(tr("Record this programme")) {
+                                c.call("/api/schedule/add", ["id": channelID, "event": String(eid), "start": String(Int(e.start))])
+                                open = nil; reloadSoon()
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     }
                 }.padding().frame(maxWidth: .infinity, alignment: .leading) }
                 .navigationTitle(e.title)
@@ -295,6 +356,8 @@ struct GuideView: View {
         f.dateFormat = "EEEE, MMM d"
         return f.string(from: Calendar.current.date(byAdding: .day, value: i, to: Date())!).capitalized
     }
+
+    func reloadSoon() { Task { try? await Task.sleep(nanoseconds: 700_000_000); load() } }
 
     func load() {
         guard !channelID.isEmpty else { return }

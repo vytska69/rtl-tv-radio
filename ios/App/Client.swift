@@ -9,6 +9,16 @@ func trf(_ s: String, _ a: CVarArg...) -> String { String(format: tr(s), argumen
 enum L10n {
     static var lt: Bool { Locale.preferredLanguages.first?.hasPrefix("lt") ?? false }
     static let table: [String: String] = [
+        "Scheduled recordings": "Suplanuoti įrašymai",
+        "Nothing scheduled. Pick a programme in the TV guide.": "Nieko nesuplanuota. Pasirinkite laidą TV programoje.",
+        "Cancel recording": "Atšaukti įrašymą",
+        "Record this programme": "Įrašyti šią laidą",
+        "Recording scheduled": "Įrašymas suplanuotas",
+        "Frequency correction (ppm)": "Dažnio korekcija (ppm)",
+        "Calibrate": "Kalibruoti",
+        "Measuring the frequency error, this takes about half a minute…": "Matuojama dažnio paklaida, tai užtrunka apie pusę minutės…",
+        "Corrects the dongle's crystal error. Tune to a strong channel, then Calibrate. On a TCXO receiver (e.g. RTL-SDR Blog V4) this is usually near zero.": "Pataiso imtuvo kvarco paklaidą. Prisiderinkite prie stipraus kanalo ir spauskite Kalibruoti. TCXO imtuve (pvz. RTL-SDR Blog V4) ji paprastai artima nuliui.",
+        "Audio track": "Garso takelis",
         "TV guide": "TV programa",
         "Scan": "Paieška",
         "Receiver": "Imtuvas",
@@ -350,6 +360,16 @@ final class Client: ObservableObject {
             } else if playURL != nil, let os = oldSession, !os.isEmpty, (s.session ?? "").isEmpty, let ch = current {
                 play(ch)
             }
+        }
+    }
+
+    /// switch the audio track of the stream: the Mac restarts the stream with that track
+    func selectAudio(_ n: Int) {
+        guard let ch = current else { return }
+        Task {
+            let _: RState? = try? await get("/api/audio?n=\(n)", timeout: 10)
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            play(ch)
         }
     }
 

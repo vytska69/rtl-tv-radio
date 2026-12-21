@@ -20,6 +20,10 @@ final class Native {
     /** blocking 1–4 min; returns 1 improved (out filled), 0 nothing better, -1 cancelled/no signal */
     static native int boost(long ctx, int freq, int bw, double[] out, Progress cb);
     static native void cancelBoost();
+    static native int getPpm(long ctx);
+    static native void setPpm(long ctx, int ppm);
+    /** measure the crystal error on a strong multiplex and apply it; 1 = ok (out[0] = ppm); cancel with cancelBoost */
+    static native int calibratePpm(long ctx, int freq, int bw, int[] out, Progress cb);
     static native int waitServices(long ctx, int ms);
     static native String signal(long ctx);
     /** channels of other multiplexes from the network tables (NIT + SDT other), JSON array */

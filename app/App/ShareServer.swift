@@ -65,6 +65,9 @@ final class ShareServer {
         return nil
     }
 
+    /// which audio stream (n-th audio track of the service) the iPhone stream carries
+    private var hlsAudio = 0
+
     private func startStream(channelID: String) -> Bool {
         stopStream()
         guard let ff = Self.ffmpegPath, let e = engine else { return false }
@@ -75,7 +78,7 @@ final class ShareServer {
         p.executableURL = URL(fileURLWithPath: ff)
         p.arguments = ["-hide_banner", "-loglevel", "warning", "-fflags", "+genpts", "-err_detect", "ignore_err", "-ec", "guess_mvs+deblock",
                        "-analyzeduration", "3000000", "-probesize", "3000000", "-f", "mpegts", "-i", "pipe:0",
-                       "-map", "0:v:0?", "-map", "0:a:0?",
+                       "-map", "0:v:0?", "-map", "0:a:\(hlsAudio)?",
                        "-vf", "bwdif=mode=send_frame:deint=interlaced",
                        "-c:v", "h264_videotoolbox", "-realtime", "1", "-b:v", "3000k", "-maxrate", "4000k", "-g", "50",
                        "-af", "aresample=async=1000:first_pts=0", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000",
@@ -241,7 +244,8 @@ final class ShareServer {
                      "/api/tuner/plan", "/api/tuner/step", "/api/tuner/go", "/api/tuner/seek", "/api/tuner/exact", "/api/tuner/stop",
                      "/api/tuner/save", "/api/tuner/saveall", "/api/boost/start", "/api/boost/stop", "/api/boost/reset",
                      "/api/record/toggle", "/api/epg", "/api/epg/grab", "/api/epg/stop", "/api/channel/rename",
-                     "/api/channel/delete", "/api/channel/favorite", "/api/channel/move", "/api/playback/stop", "/api/report"]
+                     "/api/channel/delete", "/api/channel/favorite", "/api/channel/move", "/api/playback/stop", "/api/report",
+                     "/api/ppm/set", "/api/ppm/calibrate", "/api/ppm/cancel", "/api/schedule/add", "/api/schedule/cancel", "/api/audio"]
         guard known.contains(p) else { return false }
         DispatchQueue.main.async {
             guard let e = self.engine else { return }
@@ -285,13 +289,32 @@ final class ShareServer {
             case "/api/channel/move": if let c = ch(q["id"]) { e.move(c, by: Int(q["delta"] ?? "0") ?? 0) }
             case "/api/playback/stop": e.stopPlayback(); self.q.async { self.stopStream() }
             case "/api/report": if e.deviceReport.isEmpty { e.makeDeviceReport() }
+            case "/api/ppm/set": if let v = q["ppm"].flatMap({ Int($0) }) { e.setPPM(v) }
+            case "/api/ppm/calibrate": e.calibratePPM()
+            case "/api/ppm/cancel": e.cancelCalibrate()
+            case "/api/schedule/add":
+                if let c = ch(q["id"]), let eid = q["event"].flatMap({ UInt16($0) }), let st = q["start"].flatMap({ Int($0) }),
+                   let ev = (e.epg[c.epgKey] ?? []).first(where: { $0.eventId == eid && Int($0.start.timeIntervalSince1970) == st }) {
+                    e.scheduleRecording(ev, c)
+                }
+            case "/api/schedule/cancel": if let sid = q["sid"], !sid.isEmpty { e.cancelScheduled(sid) }
+            case "/api/audio":
+                let n = max(0, Int(q["n"] ?? "0") ?? 0)
+                let count = e.tracks.filter { $0.kind == 2 }.count
+                if count == 0 || n < count {
+                    // the local player follows too; the phone restarts its stream (new session) to hear the new track
+                    if let t = e.tracks.filter({ $0.kind == 2 }).dropFirst(n).first { e.selectAudio(t.index) }
+                    self.q.async { self.hlsAudio = n; self.stopStream() }
+                }
             default: break
             }
             if p == "/api/epg" {
                 guard let c = ch(q["id"]) else { self.q.async { reply("404 Not Found", "application/json", self.json([])) }; return }
                 let day = Calendar.current.date(byAdding: .day, value: Int(q["day"] ?? "0") ?? 0, to: Date())!
-                let list: [[String: Any]] = e.events(for: c, on: day).map {
-                    ["start": Int($0.start.timeIntervalSince1970), "duration": $0.duration, "title": $0.title, "text": $0.text, "now": $0.isOn(at: Date())]
+                let list: [[String: Any]] = e.events(for: c, on: day).map { ev in
+                    let sid = e.scheduled.first { $0.channelID == c.id && $0.eventId == ev.eventId && $0.start == ev.start }?.id
+                    return ["start": Int(ev.start.timeIntervalSince1970), "duration": ev.duration, "title": ev.title, "text": ev.text,
+                            "now": ev.isOn(at: Date()), "eventId": Int(ev.eventId), "scheduled": sid != nil, "sid": sid ?? ""]
                 }
                 self.q.async { reply("200 OK", "application/json", self.json(list)) }
                 return
@@ -324,6 +347,11 @@ final class ShareServer {
                           "message": e.manualMessage, "services": e.manualServices.map { self.channelJSON(e, $0) }],
                 "settings": ["gainAuto": e.gainAuto, "gainDB": e.gainDB, "biasTee": e.biasTee, "autoBoost": e.autoBoost,
                              "volume": e.volume, "muted": e.muted],
+                "ppm": e.ppm, "calibrating": e.calibrating, "calibrateProgress": e.calibrateProgress,
+                "scheduled": e.scheduled.map { ["sid": $0.id, "title": $0.title, "start": Int($0.start.timeIntervalSince1970),
+                                                "end": Int($0.end.timeIntervalSince1970)] },
+                "audioTracks": e.tracks.filter { $0.kind == 2 }.map { $0.label },
+                "audio": self.hlsAudio,
                 "session": self.session,
             ]
             if let c = cur {

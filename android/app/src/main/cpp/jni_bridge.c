@@ -129,6 +129,22 @@ JNIEXPORT jint JNICALL FN(boost)(JNIEnv *env, jclass cls, jlong c, jint f, jint 
 }
 JNIEXPORT void JNICALL FN(cancelBoost)(JNIEnv *env, jclass cls) { (void)env; (void)cls; g_boost_cancel = 1; }
 
+/* ---- frequency (crystal) correction ---- */
+JNIEXPORT jint JNICALL FN(getPpm)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; return dvb_get_ppm(CTX(c)); }
+JNIEXPORT void JNICALL FN(setPpm)(JNIEnv *env, jclass cls, jlong c, jint ppm) { (void)env; (void)cls; dvb_set_ppm(CTX(c), ppm); }
+/* returns 1 ok (out[0] = ppm), -1 no lock / cancelled (cancel with cancelBoost) */
+JNIEXPORT jint JNICALL FN(calibratePpm)(JNIEnv *env, jclass cls, jlong c, jint f, jint bw, jintArray out, jobject cb)
+{
+	(void)cls;
+	g_boost_cancel = 0;
+	bcb_t b = {env, cb, NULL};
+	if (cb) b.m = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, cb), "on", "(I)V");
+	int ppm = 0;
+	int r = dvb_calibrate_ppm(CTX(c), (uint32_t)f, (uint32_t)bw, &ppm, &g_boost_cancel, boost_cb, &b);
+	if (out) { jint v = ppm; (*env)->SetIntArrayRegion(env, out, 0, 1, &v); }
+	return r;
+}
+
 JNIEXPORT void JNICALL FN(restartAcquisition)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; dvb_restart_acquisition(CTX(c)); }
 JNIEXPORT jint JNICALL FN(waitServices)(JNIEnv *env, jclass cls, jlong c, jint ms) { (void)env; (void)cls; return dvb_wait_services(CTX(c), ms); }
 

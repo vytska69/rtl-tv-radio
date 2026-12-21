@@ -344,6 +344,16 @@ struct ChannelInfoView: View {
                     if let t = s.nowText, !t.isEmpty { Text(t).font(.callout).foregroundStyle(.secondary) }
                     if let next = s.next { LabeledContent(tr("Next"), value: next) }
                 }
+                let tracks = c.state.audioTracks ?? []
+                if tracks.count > 1 {
+                    Section(tr("Audio track")) {
+                        Picker(tr("Audio track"), selection: Binding(get: { c.state.audio ?? 0 }, set: { c.selectAudio($0) })) {
+                            ForEach(tracks.indices, id: \.self) { i in Text(tracks[i]).tag(i) }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    }
+                }
             }
             Section(tr("Signal")) {
                 if s.hasSignal == true {

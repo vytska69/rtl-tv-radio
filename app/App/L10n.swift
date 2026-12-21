@@ -158,6 +158,7 @@ enum L10n {
         "Cancel recording": "Atšaukti įrašymą",
         "Scheduled recordings": "Suplanuoti įrašymai",
         "Scheduled: %@": "Suplanuota: %@",
+        "Scheduled recording finished.": "Suplanuotas įrašymas baigtas.",
         "Add to favorites": "Pridėti prie mėgstamų",
         "Remove from favorites": "Pašalinti iš mėgstamų",
         "Move up": "Perkelti aukštyn",

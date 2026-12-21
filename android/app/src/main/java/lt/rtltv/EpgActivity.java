@@ -135,9 +135,15 @@ public class EpgActivity extends Activity implements Engine.Listener {
             + " (" + ev.duration / 60 + " " + getString(R.string.minutes) + ")" + (g.isEmpty() ? "" : "\n" + g)
             + (ev.rating > 0 ? "\n" + ev.rating + "+" : "") + (ev.text.isEmpty() ? "" : "\n\n" + ev.text);
         AlertDialog.Builder bld = new AlertDialog.Builder(this).setTitle(ev.title).setMessage(msg).setNegativeButton(R.string.close, null);
-        if (ev.isOn(System.currentTimeMillis() / 1000) && !e.channels.isEmpty()) {
+        long nowS = System.currentTimeMillis() / 1000;
+        if (!e.channels.isEmpty() && channel.getSelectedItemPosition() >= 0) {
             Channel c = e.channels.get(channel.getSelectedItemPosition());
-            bld.setPositiveButton(R.string.watch, (d, w) -> { e.play(c); finish(); });
+            if (ev.isOn(nowS)) bld.setPositiveButton(R.string.watch, (d, w) -> { e.play(c); finish(); });
+            if (ev.end() > nowS) {
+                boolean sched = e.isScheduled(ev, c);
+                bld.setNeutralButton(sched ? R.string.cancel_recording : R.string.record_programme,
+                    (d, w) -> { if (sched) e.cancelScheduled(ev, c); else e.scheduleRecording(ev, c); });
+            }
         }
         bld.show();
     }

@@ -158,6 +158,7 @@ final class Engine {
         loadChannels();
         loadProfiles();
         loadEpg();
+        loadScheduled();
         try { Native.lastError(); android.util.Log.i("rtltv", "native engine loaded"); }
         catch (Throwable t) { android.util.Log.e("rtltv", "native engine failed to load", t); }
         ui.postDelayed(this::poll, 1000);
@@ -365,6 +366,7 @@ final class Engine {
         changed();
         int gain = gainAuto() ? -1 : Math.round(gainDb() * 10);
         boolean b = bias();
+        int ppmNow = ppm();
         worker.execute(() -> {
             closeNative();
             UsbDeviceConnection c = m.openDevice(d);
@@ -374,6 +376,7 @@ final class Engine {
                 h = Native.open(c.getFileDescriptor(), gain, b);
                 err = Native.lastError();
                 if (h == 0) c.close();
+                else if (ppmNow != 0) Native.setPpm(h, ppmNow);
             }
             long handle = h;
             String e = err;
@@ -617,12 +620,16 @@ final class Engine {
         if (recordingPath != null) { stopRecording(); return; }
         Channel ch = current();
         if (ch == null) return;
-        File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
-        if (dir == null) return;
-        dir.mkdirs();
         String title = ch.name;
         EpgEvent now = nowNext(ch)[0];
         if (now != null) title += " - " + now.title;
+        beginRecording(title);
+    }
+
+    private void beginRecording(String title) {
+        File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+        if (dir == null) return;
+        dir.mkdirs();
         title = title.replaceAll("[\\\\/:*?\"<>|]", "-");
         String path = new File(dir, title + " " + new SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.US).format(new Date()) + ".ts").getAbsolutePath();
         worker.execute(() -> {
@@ -634,9 +641,157 @@ final class Engine {
     void stopRecording() {
         if (recordingPath == null) return;
         recordingPath = null;
+        activeScheduledId = null;
         worker.execute(() -> { if (dvb != 0) Native.recordStop(dvb); });
         changed();
     }
+
+    // ---------------- scheduled recordings (TV guide timer) ----------------
+    static final class Scheduled {
+        String channelId, epgKey, title;
+        int eventId;
+        long start, end; // unix seconds
+        String id() { return channelId + "-" + eventId + "-" + start; }
+        boolean isDue(long now) { return start <= now && now < end; }
+        boolean isPast(long now) { return end < now; }
+    }
+    final List<Scheduled> scheduled = new ArrayList<>();
+    private String activeScheduledId;
+
+    boolean isScheduled(EpgEvent ev, Channel ch) {
+        for (Scheduled s : scheduled) if (s.channelId.equals(ch.id()) && s.eventId == ev.eventId && s.start == ev.start) return true;
+        return false;
+    }
+
+    void scheduleRecording(EpgEvent ev, Channel ch) {
+        if (isScheduled(ev, ch)) return;
+        Scheduled s = new Scheduled();
+        s.channelId = ch.id(); s.epgKey = ch.epgKey(); s.eventId = ev.eventId; s.title = ch.name + " - " + ev.title;
+        s.start = ev.start; s.end = ev.end();
+        scheduled.add(s);
+        java.util.Collections.sort(scheduled, (a, b2) -> Long.compare(a.start, b2.start));
+        saveScheduled();
+        say(str(R.string.scheduled_fmt, ev.title), false);
+        changed();
+    }
+
+    void cancelScheduled(EpgEvent ev, Channel ch) {
+        for (java.util.Iterator<Scheduled> it = scheduled.iterator(); it.hasNext(); ) {
+            Scheduled s = it.next();
+            if (s.channelId.equals(ch.id()) && s.eventId == ev.eventId && s.start == ev.start) {
+                if (s.id().equals(activeScheduledId)) stopRecording();
+                it.remove();
+            }
+        }
+        saveScheduled();
+        say(str(R.string.recording_cancelled), false);
+        changed();
+    }
+
+    private void loadScheduled() {
+        scheduled.clear();
+        try {
+            JSONArray a = new JSONArray(new String(Files.readAllBytes(file("scheduled.json").toPath()), StandardCharsets.UTF_8));
+            long now = System.currentTimeMillis() / 1000;
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONObject o = a.getJSONObject(i);
+                Scheduled s = new Scheduled();
+                s.channelId = o.optString("c"); s.epgKey = o.optString("k"); s.title = o.optString("t");
+                s.eventId = o.optInt("e"); s.start = o.optLong("s"); s.end = o.optLong("x");
+                if (!s.isPast(now)) scheduled.add(s);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void saveScheduled() {
+        try {
+            JSONArray a = new JSONArray();
+            for (Scheduled s : scheduled)
+                a.put(new org.json.JSONObject().put("c", s.channelId).put("k", s.epgKey).put("t", s.title)
+                    .put("e", s.eventId).put("s", s.start).put("x", s.end));
+            try (FileOutputStream o = new FileOutputStream(file("scheduled.json"))) { o.write(a.toString().getBytes(StandardCharsets.UTF_8)); }
+        } catch (Exception ignored) { }
+    }
+
+    /** called every few seconds: start / stop scheduled recordings on time */
+    private void checkScheduled() {
+        long now = System.currentTimeMillis() / 1000;
+        boolean dirty = false;
+        for (java.util.Iterator<Scheduled> it = scheduled.iterator(); it.hasNext(); ) {
+            Scheduled s = it.next();
+            if (s.isPast(now) && !s.id().equals(activeScheduledId)) { it.remove(); dirty = true; }
+        }
+        if (dirty) saveScheduled();
+        if (activeScheduledId != null) {
+            Scheduled rec = null;
+            for (Scheduled s : scheduled) if (s.id().equals(activeScheduledId)) rec = s;
+            if (rec == null || !rec.isDue(now)) {
+                String aid = activeScheduledId;
+                stopRecording();
+                say(str(R.string.scheduled_finished), false);
+                for (java.util.Iterator<Scheduled> it = scheduled.iterator(); it.hasNext(); ) if (it.next().id().equals(aid)) it.remove();
+                saveScheduled();
+                changed();
+            }
+            return;
+        }
+        if (recordingPath != null || deviceState != DeviceState.READY || scanning || boosting || calibrating) return;
+        Scheduled due = null;
+        for (Scheduled s : scheduled) if (s.isDue(now)) { due = s; break; }
+        if (due == null) return;
+        Channel ch = null;
+        for (Channel c : channels) if (c.id().equals(due.channelId)) ch = c;
+        if (ch == null) return;
+        final Scheduled d = due;
+        activeScheduledId = d.id();
+        if (!ch.id().equals(currentId)) play(ch);
+        ui.postDelayed(() -> { if (d.id().equals(activeScheduledId) && recordingPath == null) beginRecording(d.title); }, 3000);
+    }
+
+    // ---------------- frequency (crystal) correction ----------------
+    volatile boolean calibrating;
+    int calibrateProgress;
+    int ppm() { return prefs.getInt("ppm", 0); }
+
+    void setPpm(int v) {
+        int p = Math.max(-200, Math.min(200, v));
+        prefs.edit().putInt("ppm", p).apply();
+        worker.execute(() -> { if (dvb != 0) Native.setPpm(dvb, p); });
+        changed();
+    }
+
+    /** measure the dongle's crystal error on the current (strong) multiplex and apply it (~30 s) */
+    void calibratePpm() {
+        Channel cur = current();
+        if (deviceState != DeviceState.READY || calibrating || boosting || scanning || cur == null) return;
+        int freq = cur.freq, bw = cur.bw;
+        calibrating = true;
+        calibrateProgress = 0;
+        changed();
+        say(str(R.string.calibrate_start), false);
+        stopPlayer();
+        worker.execute(() -> {
+            if (dvb == 0) { ui.post(() -> { calibrating = false; changed(); }); return; }
+            Native.stopStream(dvb);
+            tunedFreq = 0;
+            int[] out = new int[1];
+            int r = Native.calibratePpm(dvb, freq, bw, out, pct -> ui.post(() -> { calibrateProgress = pct; changed(); }));
+            ui.post(() -> {
+                boolean wasCancelled = cancelCalibrateFlag;
+                cancelCalibrateFlag = false;
+                calibrating = false;
+                if (r == 1) {
+                    prefs.edit().putInt("ppm", out[0]).apply();
+                    say(str(R.string.calibrate_done, out[0]), false);
+                } else if (!wasCancelled) say(str(R.string.calibrate_failed), false);
+                if (cur.id().equals(currentId)) play(cur);
+                changed();
+            });
+        });
+    }
+
+    private volatile boolean cancelCalibrateFlag;
+    void cancelCalibrate() { cancelCalibrateFlag = true; Native.cancelBoost(); }
 
     // ---------------- signal / announcements ----------------
     private void poll() {
@@ -702,6 +857,7 @@ final class Engine {
 
     private void pollEpg() {
         ui.postDelayed(this::pollEpg, 4000);
+        checkScheduled();
         if (dvb == 0) return;
         worker.execute(() -> {
             long h = dvb;

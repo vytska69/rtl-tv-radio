@@ -123,4 +123,17 @@
     <string name="aim_voice_energy">energy %1$s dB</string>
     <string name="aim_voice_none">no signal</string>
     <string name="aim_tone_off">Aiming tone off</string>
+    <string name="ppm_title">Frequency correction (ppm)</string>
+    <string name="ppm_help">Corrects the dongle\'s crystal error. Tune to a strong channel, then Calibrate. On a TCXO receiver (e.g. RTL-SDR Blog V4) this is usually near zero.</string>
+    <string name="calibrate">Calibrate</string>
+    <string name="calibrate_start">Measuring the frequency error, this takes about half a minute…</string>
+    <string name="calibrate_done">Frequency calibrated: %1$d ppm.</string>
+    <string name="calibrate_failed">Could not calibrate: no clear signal on this channel.</string>
+    <string name="decrease">Decrease</string>
+    <string name="increase">Increase</string>
+    <string name="record_programme">Record this programme</string>
+    <string name="cancel_recording">Cancel recording</string>
+    <string name="scheduled_fmt">Scheduled: %1$s</string>
+    <string name="scheduled_finished">Scheduled recording finished.</string>
+    <string name="recording_cancelled">Recording cancelled.</string>
 </resources>
