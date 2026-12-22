@@ -157,5 +157,12 @@ final class Band {
         "Weather", "Finance", "Children's programmes", "Social affairs", "Religion", "Phone-in", "Travel",
         "Leisure", "Jazz music", "Country music", "National music", "Oldies music", "Folk music",
         "Documentary", "Alarm test", "Alarm"};
+    /** international short-wave broadcast bands (MHz) */
+    static boolean isShortwaveBroadcast(double mhz) {
+        double[][] b = {{2.3, 2.495}, {3.2, 3.4}, {3.9, 4.0}, {4.75, 5.06}, {5.9, 6.2}, {7.2, 7.45}, {9.4, 9.9}, {11.6, 12.1},
+                        {13.57, 13.87}, {15.1, 15.8}, {17.48, 17.9}, {18.9, 19.02}, {21.45, 21.85}, {25.67, 26.1}};
+        for (double[] r : b) if (mhz >= r[0] && mhz <= r[1]) return true;
+        return false;
+    }
     static String pty(int p) { return p < 0 || p > 31 ? "" : (lt() ? PTY_LT[p] : PTY_EN[p]); }
 }

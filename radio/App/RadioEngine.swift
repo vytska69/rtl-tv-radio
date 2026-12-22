@@ -288,6 +288,7 @@ final class RadioEngine: ObservableObject {
     // MARK: tuning
 
     func tune(_ f: UInt32, mode newMode: Mode? = nil, bandwidth bw: Int? = nil, announce doAnnounce: Bool = true) {
+        if recordingURL != nil && f != freq { toggleRecording() }   // a recording belongs to one broadcast station
         let clamped = min(max(f, 100_000), 1_766_000_000)
         freq = clamped
         if let newMode { setMode(newMode, bandwidth: bw) }
@@ -760,12 +761,28 @@ final class RadioEngine: ObservableObject {
         return FileManager.default.urls(for: .musicDirectory, in: .userDomainMask)[0].appendingPathComponent("RTL Radio")
     }
 
+    /// WAV recording is offered for broadcast stations only: FM, LW/MW/SW broadcast bands, DAB+.
+    var canRecord: Bool {
+        if mode == .dab { return true }
+        if mode.isDecoder { return false }
+        let mhz = Double(freq) / 1e6
+        switch mode {
+        case .wfm: return (87.5...108).contains(mhz)
+        case .am:
+            let sw: [ClosedRange<Double>] = [2.3...2.495, 3.2...3.4, 3.9...4.0, 4.75...5.06, 5.9...6.2, 7.2...7.45, 9.4...9.9, 11.6...12.1,
+                                            13.57...13.87, 15.1...15.8, 17.48...17.9, 18.9...19.02, 21.45...21.85, 25.67...26.1]
+            return (0.148...0.284).contains(mhz) || (0.526...1.607).contains(mhz) || sw.contains { $0.contains(mhz) }
+        default: return false
+        }
+    }
+
     func toggleRecording() {
         if recordingURL != nil {
             recordingURL = nil
             be.q.async { if let c = self.be.ctx { sdr_record_stop(c) } }
             return
         }
+        guard canRecord else { say(tr("Recording is available for broadcast stations only (FM, AM broadcast bands, DAB+).")); return }
         try? FileManager.default.createDirectory(at: recordingsFolder, withIntermediateDirectories: true)
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH.mm.ss"
         var name = formatFreq(freq)

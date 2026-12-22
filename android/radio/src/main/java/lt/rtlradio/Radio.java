@@ -33,11 +33,12 @@ final class Radio {
     interface Announcer { void announce(String text); }
 
     static final class Station {
-        long freq; int mode; String name = ""; double level; boolean memory;
+        long freq; int mode; String name = ""; double level; boolean memory; boolean info;   // info: a mobile carrier, nothing to listen to
         String title() { return name.isEmpty() ? Band.format(freq) : Band.format(freq) + " – " + name; }
-        JSONObject json() throws Exception { return new JSONObject().put("f", freq).put("m", mode).put("n", name).put("l", level); }
+        JSONObject json() throws Exception { return new JSONObject().put("f", freq).put("m", mode).put("n", name).put("l", level).put("x", info); }
         static Station of(JSONObject o, boolean mem) {
-            Station s = new Station(); s.freq = o.optLong("f"); s.mode = o.optInt("m"); s.name = o.optString("n"); s.level = o.optDouble("l"); s.memory = mem; return s;
+            Station s = new Station(); s.freq = o.optLong("f"); s.mode = o.optInt("m"); s.name = o.optString("n"); s.level = o.optDouble("l"); s.memory = mem;
+            s.info = o.optBoolean("x"); return s;
         }
     }
 
@@ -87,6 +88,7 @@ final class Radio {
         step = prefs.getInt("step", Band.stepFor(freq, mode));
         load("memories.json", memories, true);
         load("stations.json", stations, false);
+        loadDabFound();
         ui.postDelayed(this::poll, 500);
     }
 
@@ -234,31 +236,40 @@ final class Radio {
     /** mode < 0 keeps the current mode */
     void tune(long f, int newMode, boolean announce) {
         f = Math.max(500_000, Math.min(f, 1_766_000_000L));
+        if (recordingPath != null && f != freq) toggleRecording();
         freq = f;
         if (newMode >= 0 && newMode != mode) { mode = newMode; bw = Band.DEFAULT_BW[mode]; }
         prefs.edit().putLong("freq", freq).putInt("mode", mode).putInt("bw", bw).apply();
         ps = ""; rt = ""; ptyName = ""; clock = ""; rdsSynced = false; lastAnnouncedPs = "";
-        long ff = f; int mm = mode, bb = bw;
+        long ff = f; int mm = decoder >= 0 ? decoder : mode, bb = decoder >= 0 ? 0 : bw;
         worker.execute(() -> {
             if (h == 0) return;
             Native.setMode(h, mm, bb);
             Native.tune(h, (int) ff);
             Native.resetRds(h);
         });
-        if (announce) say(Band.format(f) + (newMode >= 0 ? ", " + Band.MODES[mode] : ""));
+        if (announce) say(Band.format(f) + (newMode >= 0 && decoder < 0 ? ", " + Band.MODES[mode] : ""));
         changed();
     }
 
     /** typed frequency: choose mode and step from the band plan */
     void tuneSmart(long f) {
+        if (decoder >= 0 && decoder != Native.DAB) dropDecoder();
         int m = Band.bandMode(f);
         boolean keep = (mode == Native.WFM && m == Native.WFM) || (mode != Native.WFM && m != Native.WFM && !(f < 30_000_000 && mode == Native.NFM));
         tune(f, keep ? -1 : m, true);
         setStep(Band.stepFor(f, mode));
     }
 
-    void setMode(int m) { tune(freq, m, true); setStep(Band.stepFor(freq, m)); }
+    void setMode(int m) { dropDecoder(); tune(freq, m, true); setStep(Band.stepFor(freq, m)); }
+    /** leave a decoder without retuning (the caller tunes an analog station next) */
+    private void dropDecoder() {
+        if (decoder < 0) return;
+        decoder = -1;
+        if (prefs.getBoolean("gainManualBeforeDecoder", false)) { prefs.edit().remove("gainManualBeforeDecoder").putBoolean("gainAuto", false).apply(); applyAll(); }
+    }
     void setBandwidth(int b) {
+        if (decoder >= 0) return;
         bw = b;
         prefs.edit().putInt("bw", b).apply();
         int mm = mode;
@@ -281,6 +292,7 @@ final class Radio {
             long hh = h;
             if (hh == 0 || busy) return;
             if (!Native.alive(hh)) { ui.post(() -> { deviceState = DeviceState.LOST; close(); changed(); }); return; }
+            if (decoder >= 0) { pollDecoder(hh); return; }
             double[] s = Native.status(hh);
             String r = Native.rds(hh);
             ui.post(() -> {
@@ -338,10 +350,20 @@ final class Radio {
         changed();
     }
 
-    void cancelBusy() { Native.cancel(); }
+    void cancelBusy() { cancelFlag = true; Native.cancel(); }
+
+    /** spectrum analyser: one sweep of a range; bins in dBFS, first bin centre and bin width in Hz */
+    void spectrum(double start, double stop, SweepDone d) {
+        if (busy || h == 0) return;
+        dropDecoder();
+        double res = Math.max(1_000, (stop - start) / 2_000);
+        sweep(start, stop, res, str(R.string.act_spectrum), (bins, first, bin) -> { finishBusy(true); d.done(bins, first, bin); });
+    }
 
     /** seek the next station in the given direction over the whole range (0.5–1766 MHz) */
     void seek(int dir) {
+        if (busy) return;
+        dropDecoder();
         if (busy || h == 0) return;
         seekWindow(freq, dir, freq);
     }
@@ -398,6 +420,8 @@ final class Radio {
 
     /** FM band scan with RDS station names */
     void scanFM() {
+        if (busy) return;
+        dropDecoder();
         if (busy || h == 0) return;
         long prevF = freq; int prevM = mode;
         sweep(87.5e6, 108.1e6, 5_000, str(R.string.scanning), (bins, first, bin) -> {
@@ -462,6 +486,8 @@ final class Radio {
     static final String[] AM_BANDS = {"lw", "mw", "sw"};
     /** AM band scan: long wave, medium wave or short-wave broadcast bands */
     void scanAM(String band) {
+        if (busy) return;
+        dropDecoder();
         if (busy || h == 0) return;
         double[][] ranges; int spacing;
         if ("lw".equals(band)) { ranges = new double[][]{{153e3, 279e3}}; spacing = 9000; }
@@ -498,8 +524,59 @@ final class Radio {
         });
     }
 
+    /**
+     * Mobile-network presence (no traffic, no identities): sweeps the cellular downlink bands in reach
+     * of the V4 and labels each occupied block by its width only, like the Mac app.
+     */
+    void scanMobile() {
+        if (busy) return;
+        dropDecoder();
+        if (busy || h == 0) return;
+        sweep(758e6, 960e6, 15_000, str(R.string.scanning_mobile), (bins, first, bin) -> {
+            List<Station> out = new ArrayList<>();
+            if (bins != null && bins.length > 8) {
+                int w = Math.max(16, (int) (2_000_000 / bin));
+                float[] floor = new float[bins.length];
+                for (int a = 0; a < bins.length; a += w) {
+                    int z = Math.min(bins.length, a + w);
+                    float[] c = java.util.Arrays.copyOfRange(bins, Math.max(0, a - w), Math.min(bins.length, z + w));
+                    java.util.Arrays.sort(c);
+                    for (int k = a; k < z; k++) floor[k] = c[c.length / 4];
+                }
+                int bridge = Math.max(1, (int) (250_000 / bin));
+                int i = 0;
+                while (i < bins.length) {
+                    if (bins[i] - floor[i] <= 8) { i++; continue; }
+                    int j = i, pk = i, gap = 0, k = i;
+                    for (; k < bins.length; k++) {
+                        if (bins[k] - floor[k] > 8) { if (bins[k] > bins[pk]) pk = k; j = k; gap = 0; }
+                        else if (++gap > bridge) break;
+                    }
+                    double width = (j - i + 1) * bin;
+                    double fc = width > 1_000_000 ? first + ((i + j) / 2.0 + 0.5) * bin : first + (pk + 0.5) * bin;
+                    double mhz = fc / 1e6;
+                    int band = mhz >= 758 && mhz <= 788 ? R.string.mob_700 : mhz >= 791 && mhz <= 821 ? R.string.mob_800 : mhz >= 925 && mhz <= 960 ? R.string.mob_900 : 0;
+                    if (band != 0) {
+                        String tech = width < 300_000 ? str(R.string.mob_gsm)
+                            : width < 2_500_000 ? ctx.getString(R.string.mob_khz, width / 1e3) : ctx.getString(R.string.mob_mhz, width / 1e6);
+                        Station s = new Station();
+                        s.freq = Math.round(fc); s.mode = Native.NFM; s.level = bins[pk] - floor[pk]; s.info = true;
+                        s.name = str(band) + " · " + tech;
+                        out.add(s);
+                    }
+                    i = k + 1;
+                }
+            }
+            stations.clear(); stations.addAll(out); save("stations.json", stations);
+            finishBusy(true);
+            say(ctx.getString(R.string.mobile_found, out.size()));
+        });
+    }
+
     /** everything the receiver can tune: HF 0.5–30 MHz and/or VHF/UHF 30–1766 MHz, FM names from RDS */
     void scanAll(boolean hf, boolean vhf) {
+        if (busy) return;
+        dropDecoder();
         if (busy || h == 0) return;
         long prevF = freq; int prevM = mode;
         List<Station> results = new ArrayList<>();
@@ -574,6 +651,357 @@ final class Radio {
         });
     }
 
+    // ---------------- decoders ----------------
+    /** a decoded thing kept live: aircraft, ship, sensor */
+    static final class Live {
+        int kind; long id; String title = "", text = ""; double lat, lon, v1, v2, v3; boolean pos; long updated;
+    }
+    static final class Msg { long time; String tag, text; Msg(long t, String g, String x) { time = t; tag = g; text = x; } }
+    static final class DabService { int sid; String label = ""; int bitrate; boolean plus; long freq; String block = ""; }
+    static final class Picture { int ch, apid, width, rows; }
+
+    /** running decoder (Native.ADSB…), -1 = listening to analog audio */
+    int decoder = -1;
+    final java.util.Map<Long, Live> aircraft = new java.util.LinkedHashMap<>();
+    final java.util.Map<Long, Live> ships = new java.util.LinkedHashMap<>();
+    final java.util.Map<String, Live> sensors = new java.util.TreeMap<>();
+    final List<Msg> messages = new ArrayList<>();
+    // DAB
+    String dabEnsemble = "", dabDls = "", dabAudio = "";
+    int dabSync, dabQuality, dabSelected;
+    final List<DabService> dabServices = new ArrayList<>();
+    final List<DabService> dabFound = new ArrayList<>();   // all blocks from the last scan
+    private String dabDlsSpoken = "";
+    // weather satellite
+    final List<Picture> pictures = new ArrayList<>();
+    private int satTick;
+
+    static boolean isDecoderMode(int m) { return m >= Native.ADSB; }
+
+    void enterDecoder(int m) {
+        if (!(m == Native.ADSB || m == Native.AIS || m == Native.APRS || m == Native.ISM || m == Native.LRPT || m == Native.SONDE || m == Native.DAB)) return;
+        if (recordingPath != null) toggleRecording();
+        if (decoder < 0) prefs.edit().putLong("analogFreq", freq).putInt("analogMode", mode).putInt("analogBw", bw).putInt("analogStep", step).apply();
+        decoder = m;
+        aircraft.clear(); ships.clear(); sensors.clear(); messages.clear(); pictures.clear();
+        dabServices.clear(); dabEnsemble = ""; dabDls = ""; dabAudio = ""; dabSync = 0; dabDlsSpoken = "";
+        // digital decoders need full sensitivity: automatic gain while decoding
+        if (!gainAuto()) { prefs.edit().putBoolean("gainManualBeforeDecoder", true).putBoolean("gainAuto", true).apply(); applyAll(); }
+        long home = Native.modeHomeFreq(m) & 0xffffffffL;
+        if (m == Native.DAB) {
+            long f = prefs.getLong("dabFreq", 0);
+            dabSelected = prefs.getInt("dabSid", 0);
+            if (f > 0) { tune(f, -1, false); int sid = dabSelected; worker.execute(() -> { if (h != 0) Native.dabSelect(h, sid); }); }
+            else if (!dabFound.isEmpty()) playDab(dabFound.get(0), false);
+            else { tune(dabFreq(0), -1, false); scanDab(); }
+        } else if (m == Native.APRS) tune(144_800_000L, -1, false);
+        else tune(home > 0 ? home : freq, -1, false);
+        say(decoderTitle(m));
+        changed();
+    }
+
+    void leaveDecoder() {
+        if (decoder < 0) return;
+        decoder = -1;
+        if (prefs.getBoolean("gainManualBeforeDecoder", false)) { prefs.edit().remove("gainManualBeforeDecoder").putBoolean("gainAuto", false).apply(); applyAll(); }
+        long f = prefs.getLong("analogFreq", 96_200_000L);
+        int m = prefs.getInt("analogMode", Native.WFM);
+        tune(f, m, false);
+        int b = prefs.getInt("analogBw", 0);
+        if (b > 0) setBandwidth(b);
+        int st = prefs.getInt("analogStep", 0);
+        if (st > 0) setStep(st);
+        changed();
+    }
+
+    String decoderTitle(int m) {
+        switch (m) {
+            case Native.ADSB: return str(R.string.act_aircraft);
+            case Native.AIS: return str(R.string.act_ships);
+            case Native.APRS: return str(R.string.act_aprs);
+            case Native.ISM: return str(R.string.act_sensors);
+            case Native.LRPT: return str(R.string.act_satellite);
+            case Native.SONDE: return str(R.string.act_sondes);
+            case Native.DAB: return str(R.string.act_dab);
+            default: return "";
+        }
+    }
+
+    /** worker thread */
+    private void pollDecoder(long hh) {
+        double[] s = Native.status(hh);
+        String items = Native.pollItems(hh);
+        String dab = decoder == Native.DAB ? Native.dabStatus(hh) : null;
+        List<Picture> pics = null;
+        if (decoder == Native.LRPT && (++satTick % 4) == 0) {
+            pics = new ArrayList<>();
+            for (int ch = 0; ch < 3; ch++) {
+                int[] in = Native.imageInfo(hh, ch);
+                if (in[0] > 0 && in[2] > 0) { Picture p = new Picture(); p.ch = ch; p.width = in[0]; p.apid = in[1]; p.rows = in[2]; pics.add(p); }
+            }
+        }
+        final List<Picture> fp = pics;
+        ui.post(() -> {
+            level = s[0]; snr = s[1]; stereo = false; overload = s[5] > 0;
+            mergeItems(items);
+            if (dab != null) mergeDab(dab);
+            if (fp != null) { pictures.clear(); pictures.addAll(fp); }
+            changed();
+        });
+    }
+
+    private void mergeItems(String json) {
+        long now = System.currentTimeMillis();
+        try {
+            JSONArray a = new JSONArray(json);
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                int k = o.optInt("k");
+                long id = o.optLong("id");
+                String ti = o.optString("ti"), tx = o.optString("tx");
+                boolean pos = (o.optInt("f") & 1) != 0;
+                if (k == 1 || k == 2) {   // aircraft / ship: merge by id
+                    java.util.Map<Long, Live> m = k == 1 ? aircraft : ships;
+                    Live l = m.remove(id);
+                    if (l == null) { l = new Live(); l.kind = k; l.id = id; }
+                    if (!ti.isEmpty()) l.title = ti;
+                    if (!tx.isEmpty()) l.text = tx;
+                    double v1 = o.optDouble("v1"), v2 = o.optDouble("v2"), v3 = o.optDouble("v3");
+                    if (k == 1) { if (v1 != 0) l.v1 = v1; if (v2 != 0) { l.v2 = v2; l.v3 = v3; } }
+                    else { if (v1 >= 0) l.v1 = v1; if (v2 >= 0) l.v2 = v2; if (v3 >= 0 && v3 < 360) l.v3 = v3; }
+                    if (pos) { l.lat = o.optDouble("la"); l.lon = o.optDouble("lo"); l.pos = true; }
+                    l.updated = now;
+                    m.put(id, l);   // re-insert: newest last
+                } else if (k == 4) {      // sensor
+                    String key = ti + "#" + id;
+                    Live l = new Live(); l.kind = k; l.id = id; l.title = ti; l.text = tx; l.v1 = o.optDouble("v1"); l.v2 = o.optDouble("v2"); l.updated = now;
+                    sensors.put(key, l);
+                    addMsg(now, ti, tx);
+                } else addMsg(now, ti, tx);   // sondes, APRS, log lines
+            }
+        } catch (Exception ignored) { }
+        aircraft.values().removeIf(l -> now - l.updated > 60_000);
+        ships.values().removeIf(l -> now - l.updated > 600_000);
+    }
+
+    private void addMsg(long t, String tag, String text) {
+        messages.add(0, new Msg(t, tag, text));
+        while (messages.size() > 500) messages.remove(messages.size() - 1);
+    }
+
+    private void mergeDab(String json) {
+        try {
+            JSONObject o = new JSONObject(json);
+            if (o.optInt("on") == 0) return;
+            dabSync = o.optInt("sync");
+            dabEnsemble = o.optString("ens");
+            int sel = o.optInt("sel");
+            if (sel != 0) dabSelected = sel;
+            dabDls = o.optString("dls");
+            dabAudio = o.optString("au");
+            dabQuality = o.optInt("q");
+            JSONArray sv = o.optJSONArray("sv");
+            dabServices.clear();
+            if (sv != null) for (int i = 0; i < sv.length(); i++) {
+                JSONObject x = sv.getJSONObject(i);
+                DabService d = new DabService();
+                d.sid = x.optInt("sid"); d.label = x.optString("l").trim(); d.bitrate = x.optInt("br"); d.plus = x.optInt("p") == 1;
+                d.freq = freq; d.block = dabBlock(freq);
+                dabServices.add(d);
+            }
+            if (!dabDls.isEmpty() && !dabDls.equals(dabDlsSpoken)) { dabDlsSpoken = dabDls; if (prefs.getBoolean("announceDls", false)) say(dabDls); }
+        } catch (Exception ignored) { }
+    }
+
+    static long dabFreq(int i) { return Native.dabChannelFreq(i) & 0xffffffffL; }
+    static String dabBlock(long f) {
+        int n = Native.dabChannelCount();
+        for (int i = 0; i < n; i++) if (dabFreq(i) == f) return Native.dabChannelName(i);
+        return Band.format(f);
+    }
+
+    DabService currentDab() {
+        for (DabService d : dabServices) if (d.sid == dabSelected) return d;
+        for (DabService d : dabFound) if (d.sid == dabSelected && d.freq == freq) return d;
+        return null;
+    }
+
+    void playDab(DabService s, boolean announce) {
+        if (decoder != Native.DAB) {
+            if (decoder < 0) prefs.edit().putLong("analogFreq", freq).putInt("analogMode", mode).putInt("analogBw", bw).putInt("analogStep", step).apply();
+            decoder = Native.DAB;
+        }
+        prefs.edit().putLong("dabFreq", s.freq).putInt("dabSid", s.sid).apply();
+        dabSelected = s.sid; dabDls = ""; dabDlsSpoken = "";
+        if (freq != s.freq) { dabServices.clear(); dabEnsemble = ""; tune(s.freq, -1, false); }
+        int sid = s.sid;
+        worker.execute(() -> { if (h != 0) Native.dabSelect(h, sid); });
+        if (announce) say(s.label);
+        changed();
+    }
+
+    void stepDab(int dir) {
+        List<DabService> all = dabServices.isEmpty() ? dabFound : dabServices;
+        if (all.isEmpty()) return;
+        int i = -1;
+        for (int k = 0; k < all.size(); k++) if (all.get(k).sid == dabSelected) i = k;
+        playDab(all.get(((i + dir) % all.size() + all.size()) % all.size()), true);
+    }
+
+    /** Band III scan: every block 5A–13F, keep those carrying an ensemble with its programme list */
+    void scanDab() {
+        if (busy || h == 0) return;
+        if (decoder != Native.DAB) enterDecoder(Native.DAB);
+        busy = true; busyText = str(R.string.scanning_dab); progress = 0;
+        changed();
+        worker.execute(() -> {
+            long hh = h;
+            if (hh == 0) { ui.post(() -> { busy = false; changed(); }); return; }
+            Native.setMuted(hh, true);
+            Native.dabSelect(hh, 0);
+            List<DabService> found = new ArrayList<>();
+            int n = Native.dabChannelCount();
+            boolean cancelled = false;
+            cancelFlag = false;
+            for (int i = 0; i < n && !cancelFlag; i++) {
+                long f = dabFreq(i);
+                String name = Native.dabChannelName(i);
+                Native.tune(hh, (int) f);
+                int t = 0, sync = 0;
+                JSONObject st = null;
+                while (t < 12 && !cancelFlag) { sleep(100); t++; st = parse(Native.dabStatus(hh)); sync = st == null ? 0 : st.optInt("sync"); if (sync >= 1) break; }
+                if (sync >= 1) {
+                    int last = -1, stable = 0;
+                    while (t < 72 && !cancelFlag) {
+                        sleep(100); t++;
+                        st = parse(Native.dabStatus(hh));
+                        JSONArray sv = st == null ? null : st.optJSONArray("sv");
+                        int cnt = sv == null ? 0 : sv.length();
+                        boolean labelled = cnt > 0;
+                        for (int k = 0; k < cnt; k++) if (sv.optJSONObject(k).optString("l").trim().isEmpty()) labelled = false;
+                        if (cnt == last && cnt > 0 && labelled && !st.optString("ens").isEmpty()) { if (++stable >= 10) break; }
+                        else { stable = 0; last = cnt; }
+                    }
+                    JSONArray sv = st == null ? null : st.optJSONArray("sv");
+                    if (sv != null && sv.length() > 0) {
+                        String ens = st.optString("ens");
+                        for (int k = 0; k < sv.length(); k++) {
+                            JSONObject x = sv.optJSONObject(k);
+                            DabService d = new DabService();
+                            d.sid = x.optInt("sid"); d.label = x.optString("l").trim(); d.bitrate = x.optInt("br"); d.plus = x.optInt("p") == 1;
+                            d.freq = f; d.block = name;
+                            found.add(d);
+                        }
+                        int cnt = sv.length();
+                        ui.post(() -> say(str(R.string.dab_block_found, name, ens, cnt)));
+                    }
+                }
+                int pct = (i + 1) * 100 / n;
+                ui.post(() -> { progress = pct; changed(); });
+            }
+            ui.post(() -> {
+                busy = false;
+                dabFound.clear(); dabFound.addAll(found);
+                saveDabFound();
+                worker.execute(() -> { if (h != 0) Native.setMuted(h, muted); });
+                if (!found.isEmpty()) { say(str(R.string.dab_scan_done, found.size())); playDab(found.get(0), true); }
+                else { say(str(R.string.dab_none)); tune(freq, -1, false); }
+                changed();
+            });
+        });
+    }
+    private volatile boolean cancelFlag;
+    private static void sleep(int ms) { try { Thread.sleep(ms); } catch (InterruptedException ignored) { } }
+    private static JSONObject parse(String s) { try { return new JSONObject(s); } catch (Exception e) { return null; } }
+
+    private void saveDabFound() {
+        try {
+            JSONArray a = new JSONArray();
+            for (DabService d : dabFound) a.put(new JSONObject().put("sid", d.sid).put("l", d.label).put("br", d.bitrate).put("p", d.plus).put("f", d.freq).put("b", d.block));
+            try (FileOutputStream o = new FileOutputStream(file("dab.json"))) { o.write(a.toString().getBytes(StandardCharsets.UTF_8)); }
+        } catch (Exception ignored) { }
+    }
+    private void loadDabFound() {
+        try {
+            JSONArray a = new JSONArray(new String(Files.readAllBytes(file("dab.json").toPath()), StandardCharsets.UTF_8));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject x = a.getJSONObject(i);
+                DabService d = new DabService();
+                d.sid = x.optInt("sid"); d.label = x.optString("l"); d.bitrate = x.optInt("br"); d.plus = x.optBoolean("p"); d.freq = x.optLong("f"); d.block = x.optString("b");
+                dabFound.add(d);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    /** save the satellite pictures received so far as PNG files (Pictures/RTL Radio) */
+    void savePictures() {
+        if (h == 0 || pictures.isEmpty()) return;
+        List<Picture> list = new ArrayList<>(pictures);
+        worker.execute(() -> {
+            File dir = new File(ctx.getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES), "");
+            dir.mkdirs();
+            String stamp = new java.text.SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.US).format(new java.util.Date());
+            int saved = 0;
+            for (Picture p : list) {
+                byte[] px = Native.imageCopy(h, p.ch, p.width, p.rows);
+                int rows = px.length / Math.max(1, p.width);
+                if (rows == 0) continue;
+                int[] argb = new int[p.width * rows];
+                for (int i = 0; i < argb.length; i++) { int g = px[i] & 0xff; argb[i] = 0xff000000 | (g << 16) | (g << 8) | g; }
+                android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(argb, p.width, rows, android.graphics.Bitmap.Config.ARGB_8888);
+                try (FileOutputStream o = new FileOutputStream(new File(dir, "Meteor " + stamp + " APID " + p.apid + ".png"))) {
+                    b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o); saved++;
+                } catch (Exception ignored) { }
+            }
+            int n = saved;
+            ui.post(() -> say(str(R.string.pictures_saved, n, dir.getAbsolutePath())));
+        });
+    }
+
+    android.graphics.Bitmap pictureBitmap(Picture p) {
+        if (h == 0) return null;
+        byte[] px = Native.imageCopy(h, p.ch, p.width, p.rows);
+        int rows = px.length / Math.max(1, p.width);
+        if (rows == 0) return null;
+        int[] argb = new int[p.width * rows];
+        for (int i = 0; i < argb.length; i++) { int g = px[i] & 0xff; argb[i] = 0xff000000 | (g << 16) | (g << 8) | g; }
+        return android.graphics.Bitmap.createBitmap(argb, p.width, rows, android.graphics.Bitmap.Config.ARGB_8888);
+    }
+
+    // ---------------- recording (broadcast listening only) ----------------
+    String recordingPath;
+    /** WAV recording is offered for broadcast stations only: FM, LW/MW/SW broadcast, DAB+ */
+    boolean canRecord() {
+        if (h == 0) return false;
+        if (decoder == Native.DAB) return true;
+        if (decoder >= 0) return false;
+        double mhz = freq / 1e6;
+        if (mode == Native.WFM) return mhz >= 87.5 && mhz <= 108;
+        if (mode == Native.AM) return (mhz >= 0.148 && mhz <= 0.284) || (mhz >= 0.526 && mhz <= 1.607) || Band.isShortwaveBroadcast(mhz);
+        return false;
+    }
+    void toggleRecording() {
+        if (recordingPath != null) {
+            recordingPath = null;
+            worker.execute(() -> { if (h != 0) Native.recordStop(h); });
+            say(str(R.string.recording_stopped));
+            changed();
+            return;
+        }
+        if (!canRecord()) { say(str(R.string.record_broadcast_only)); return; }
+        File dir = ctx.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC);
+        if (dir == null) return;
+        dir.mkdirs();
+        String name = Band.format(freq) + (ps.isEmpty() ? "" : " " + ps);
+        if (decoder == Native.DAB && currentDab() != null) name = currentDab().label;
+        name = name.replaceAll("[\\\\/:*?\"<>|]", "-");
+        String path = new File(dir, name + " " + new java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(new java.util.Date()) + ".wav").getAbsolutePath();
+        worker.execute(() -> {
+            boolean ok = h != 0 && Native.recordStart(h, path);
+            ui.post(() -> { if (ok) { recordingPath = path; say(str(R.string.recording_to, path)); changed(); } });
+        });
+    }
+
     // ---------------- stations / memories ----------------
     void saveMemory(String name) {
         Station s = new Station(); s.freq = freq; s.mode = mode; s.name = name.isEmpty() ? ps : name; s.memory = true;
@@ -584,8 +1012,16 @@ final class Radio {
         say(str(R.string.saved));
         changed();
     }
+    void renameMemory(Station s, String name) {
+        if (name.isEmpty()) return;
+        s.name = name;
+        save("memories.json", memories);
+        say(str(R.string.saved));
+        changed();
+    }
     void deleteMemory(Station s) { memories.remove(s); save("memories.json", memories); say(str(R.string.deleted)); changed(); }
-    void play(Station s) { tune(s.freq, s.mode, true); setStep(Band.stepFor(s.freq, s.mode)); }
+    void play(Station s) { dropDecoder(); tune(s.freq, s.mode, true); setStep(Band.stepFor(s.freq, s.mode)); }
+    void listen(long f, int m, int st) { dropDecoder(); tune(f, m, true); setStep(st); }
 
     private File file(String n) { return new File(ctx.getFilesDir(), n); }
     private void save(String n, List<Station> l) {

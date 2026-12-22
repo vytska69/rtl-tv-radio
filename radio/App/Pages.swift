@@ -285,7 +285,7 @@ struct ActivityTile: View {
 // MARK: - Library
 
 enum LibraryFilter: String, CaseIterable, Identifiable {
-    case all, favourites, fm, am, found, mobile
+    case all, favourites, fm, am, found, mobile, dab
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -295,6 +295,7 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
         case .am: return "AM"
         case .found: return tr("Found")
         case .mobile: return tr("Mobile")
+        case .dab: return "DAB+"
         }
     }
 }
@@ -309,6 +310,7 @@ struct LibraryItem: Identifiable {
     let icon: String
     let listenable: Bool
     var memory: Memory? = nil
+    var dab: DABService? = nil
 }
 
 struct LibraryView: View {
@@ -364,6 +366,7 @@ struct LibraryView: View {
         case .am: return .findAM
         case .found: return .findAll
         case .mobile: return .mobile
+        case .dab: return .dab
         default: return nil
         }
     }
@@ -418,12 +421,21 @@ struct LibraryView: View {
                                        freq: s.freq, mode: s.mode, level: s.level, icon: mob ? "cellularbars" : "scope", listenable: s.listenable))
             }
         }
+        if f == .all || f == .dab {
+            for s in r.dabEnsembles.flatMap({ $0.services }) {
+                out.append(LibraryItem(id: "dab-\(s.id)", title: s.label, subtitle: (s.dabPlus ? "DAB+" : "DAB") + " · \(s.bitrate) kbit/s · " + s.block,
+                                       freq: s.freq, mode: .dab, level: nil, icon: "dot.radiowaves.left.and.right", listenable: true, dab: s))
+            }
+        }
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         if !q.isEmpty { out = out.filter { $0.title.lowercased().contains(q) || $0.subtitle.lowercased().contains(q) } }
         return out
     }
 
     private func play(_ it: LibraryItem) {
+        if let s = it.dab {
+            r.playDAB(s); nav.tab = .events; return
+        }
         guard it.listenable else { r.say(tr("digital, cannot be listened to")); return }
         let step: Int? = it.mode == .wfm ? 100_000 : (it.freq < 1_800_000 ? 9_000 : nil)
         r.listen(it.freq, mode: it.mode, bandwidth: it.memory?.bandwidth, step: step)

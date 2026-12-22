@@ -126,6 +126,11 @@ final class RadioServer {
         }
     }
 
+    static let remoteDecoders: Set<Mode> = [.adsb, .ais, .aprs, .ism, .sonde, .lrpt, .dab]
+    static func dabJSON(_ s: DABService) -> [String: Any] {
+        ["sid": s.sid, "label": s.label, "bitrate": s.bitrate, "plus": s.dabPlus, "hz": s.freq, "block": s.block]
+    }
+
     private func json(_ o: Any) -> Data { (try? JSONSerialization.data(withJSONObject: o)) ?? Data("{}".utf8) }
 
     private func handle(_ path: String, reply: @escaping (String, String, Data) -> Void) {
@@ -136,18 +141,37 @@ final class RadioServer {
         DispatchQueue.main.async {
             guard let e = self.engine else { return }
             let d = UserDefaults.standard
+            if p.hasPrefix("/api/scan/") && p != "/api/scan/dab" && e.mode.isDecoder { e.leaveDecoder() }   // as Explore on the Mac does
             switch p {
             case "/api/tune": if let hz = qy["hz"].flatMap(UInt32.init) { e.tuneSmart(hz) }
             case "/api/step": e.stepBy(Int(qy["dir"] ?? "1") ?? 1)
             case "/api/seek": e.seek(Int(qy["dir"] ?? "1") ?? 1)
-            case "/api/mode": if let m = qy["m"].flatMap(Int.init).flatMap(Mode.init(rawValue:)) { e.setMode(m) }
+            case "/api/mode": if let m = qy["m"].flatMap(Int.init).flatMap(Mode.init(rawValue:)), !m.isDecoder { e.setMode(m) }
+            case "/api/listen":   // an Explore activity: frequency + mode + step, leaves any decoder
+                if let hz = qy["hz"].flatMap(UInt32.init) {
+                    e.listen(hz, mode: qy["m"].flatMap(Int.init).flatMap(Mode.init(rawValue:)).flatMap { $0.isDecoder ? nil : $0 },
+                             step: qy["step"].flatMap(Int.init))
+                }
+            case "/api/decoder":  // only broadcast / telemetry decoders can be started from the phone
+                if let m = qy["m"].flatMap(Int.init).flatMap(Mode.init(rawValue:)), Self.remoteDecoders.contains(m) { e.enterDecoder(m) }
+            case "/api/decoder/stop": e.leaveDecoder()
+            case "/api/dab/play":
+                let all = e.dab.services + e.dabEnsembles.flatMap { $0.services }
+                if let sid = qy["sid"].flatMap(UInt32.init), let s = all.first(where: { $0.sid == sid && (qy["hz"].flatMap(UInt32.init) ?? $0.freq) == $0.freq }) { e.playDAB(s) }
+            case "/api/dab/step": e.stepDAB(Int(qy["dir"] ?? "1") ?? 1)
+            case "/api/scan/dab": e.scanDAB()
+            case "/api/scan/mobile": e.scanMobile()   // operator / technology presence only
+            case "/api/spectrum":
+                if let a = qy["from"].flatMap(Double.init), let z = qy["to"].flatMap(Double.init), z > a { e.spectrumScan(from: a, to: z, threshold: 10) }
+            case "/api/record": e.toggleRecording()
+            case "/api/satellite/save": e.saveSatelliteNow()
+            case "/api/memory/rename":
+                if let i = e.memories.firstIndex(where: { $0.id.uuidString == qy["id"] }), let n = qy["name"], !n.isEmpty { e.memories[i].name = n; e.persistMemories() }
             case "/api/bw": if let v = qy["hz"].flatMap(Int.init) { e.setBandwidth(v) }
             case "/api/stepsize": if let v = qy["hz"].flatMap(Int.init) { e.setStep(v) }
             case "/api/scan/fm": e.scanFM()
             case "/api/scan/am": if let band = AMBand.all.first(where: { $0.id == qy["band"] }) { e.scanAM(band) }
             case "/api/scan/all": e.scanAllBands(hf: b("hf") ?? false, vhfuhf: b("vhf") ?? true, readRDS: true, threshold: 12)
-            case "/api/scan/digital": if let m = qy["m"].flatMap(Int.init).flatMap(Mode.init(rawValue:)) { e.scanDigital(m) }
-            case "/api/scan/mobile": e.scanMobile()
             case "/api/cancel": e.cancelBusy()
             case "/api/optimizegain": e.optimizeGain()
             case "/api/memory/save": e.saveMemory(name: (qy["name"] ?? "").isEmpty ? nil : qy["name"])
@@ -180,7 +204,8 @@ final class RadioServer {
             }
             let s = e.status, r = e.rds
             let results: [[String: Any]] =
-                !e.stations.isEmpty ? e.stations.filter(\.listenable).map { ["hz": $0.freq, "m": $0.mode.rawValue, "title": "\(formatFreq($0.freq)) \($0.name)".trimmingCharacters(in: .whitespaces)] }
+                !e.stations.isEmpty ? e.stations.filter { $0.listenable || (758_000_000...960_000_000).contains($0.freq) }.map { ["hz": $0.freq, "m": $0.mode.rawValue, "info": !$0.listenable,
+                                                       "title": $0.listenable ? "\(formatFreq($0.freq)) \($0.name)".trimmingCharacters(in: .whitespaces) : "\(formatFreq($0.freq)), \($0.band)"] as [String: Any] }
                 : !e.fmStations.isEmpty ? e.fmStations.map { ["hz": $0.freq, "m": Mode.wfm.rawValue, "title": $0.title] }
                 : e.amStations.map { ["hz": $0.freq, "m": Mode.am.rawValue, "title": "\(formatFreq($0.freq)), \(Int($0.snr)) dB"] }
             let o: [String: Any] = [
@@ -197,8 +222,21 @@ final class RadioServer {
                              "macMuted": e.muted, "squelch": e.squelch],
                 "memories": e.memories.map { ["id": $0.id.uuidString, "name": $0.name, "freq": formatFreq($0.freq), "mode": $0.mode.label] },
                 "results": results,
-                "messages": e.messages.prefix(30).map { ["tag": $0.tag, "text": $0.text] },
-                "digital": e.digitalStations.map { ["hz": $0.freq, "title": $0.title, "detail": $0.detail, "clear": $0.clear, "decoded": $0.decoded, "level": $0.level] as [String: Any] },
+                // decoder output goes to the phone only for broadcast / telemetry decoders, never pager or radio traffic
+                "decoder": Self.remoteDecoders.contains(e.mode) ? e.mode.rawValue : (e.mode.isDecoder ? -2 : -1),
+                "messages": Self.remoteDecoders.contains(e.mode) ? e.messages.prefix(50).map { ["t": $0.time.timeIntervalSince1970, "tag": $0.tag, "text": $0.text] as [String: Any] } : [],
+                "aircraft": e.mode == .adsb ? e.aircraft.prefix(100).map { ["hex": $0.hex, "flight": $0.flight, "alt": $0.altitude, "speed": $0.speed, "track": $0.track,
+                                                                    "lat": $0.lat, "lon": $0.lon, "pos": $0.hasPos] as [String: Any] } : [],
+                "ships": e.mode == .ais ? e.ships.prefix(100).map { ["mmsi": $0.mmsi, "name": $0.name, "speed": $0.speed, "course": $0.course,
+                                                            "lat": $0.lat, "lon": $0.lon, "pos": $0.hasPos] as [String: Any] } : [],
+                "sensors": e.mode == .ism ? e.sensors.map { ["name": $0.name, "reading": $0.reading] } : [],
+                "pictures": e.mode == .lrpt ? e.satImages.map { ["apid": $0.apid, "rows": $0.rows, "name": $0.name] as [String: Any] } : [],
+                "dab": ["sync": e.dab.sync, "ensemble": e.dab.ensemble, "selected": e.dab.selected, "dls": e.dab.dls, "audio": e.dab.audio,
+                        "quality": e.dab.quality, "services": e.dab.services.map(Self.dabJSON)],
+                "dabFound": e.dabEnsembles.flatMap { $0.services }.map(Self.dabJSON),
+                "recording": e.recordingURL != nil, "canRecord": e.canRecord,
+                "signals": e.signals.filter { !$0.spur }.sorted { $0.level > $1.level }.prefix(40)
+                    .map { ["hz": $0.freq, "level": $0.level, "band": $0.band, "m": $0.mode.isDecoder ? Mode.nfm.rawValue : $0.mode.rawValue] as [String: Any] },
                 "stations": e.stations.map { ["hz": $0.freq, "band": $0.band, "level": $0.level, "listenable": $0.listenable] },
                 "status": e.statusText(),
             ]

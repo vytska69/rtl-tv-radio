@@ -1,105 +1,149 @@
 # RTL TV & RTL Radio
 
-Free, accessible TV and radio apps for cheap **RTL-SDR** USB dongles (RTL2832U with R820T/R828D tuner, e.g. RTL-SDR Blog V3/V4).
-Built for blind and visually impaired users first: full **VoiceOver / NVDA / JAWS / Narrator / TalkBack** support, keyboard control
-and spoken announcements.
+Two free apps for cheap **RTL-SDR** USB receivers (RTL2832U with an R820T / R828D tuner, for example the RTL-SDR Blog V3 or V4):
 
-| App | Platforms | What it does |
-|---|---|---|
-| **RTL TV** | macOS (Apple Silicon), Windows 10/11 x64, Android 7+, iPhone (remote) | Digital terrestrial TV (DVB-T): scan, watch, TV guide, record |
-| **RTL Radio** | macOS (Apple Silicon), Android 8+, iPhone (remote) | Radio receiver 0.5–1766 MHz: FM with RDS, AM, SSB, CW, NFM, scans |
-| `rtltv` | macOS command line | DVB-T in the terminal, antenna aiming mode |
+* **RTL TV** – watch and record digital terrestrial television (DVB-T).
+* **RTL Radio** – a radio receiver for 0.5–1766 MHz: FM with RDS, AM, short wave, DAB+, air band, marine, amateur radio,
+  and decoders for aircraft, ships, weather balloons, sensors and weather satellites.
 
-Downloads: see **Releases**.
+Both apps are made for blind and visually impaired people first. Every control has a spoken label for VoiceOver, TalkBack,
+NVDA, JAWS and Narrator, everything works from the keyboard, and important changes (station name, scan results, signal
+quality) are announced. The interface is in English and Lithuanian.
+
+Downloads are on the **Releases** page.
+
+## Platforms
+
+| | macOS (Apple Silicon, 14+) | Windows 10/11 x64 | Android 7+ / 8+ | iPhone (iOS 17+) |
+|---|---|---|---|---|
+| **RTL TV** | full app | full app | full app (Android 7+) | remote for the Mac app |
+| **RTL Radio** | full app | – | full app (Android 8+) | remote for the Mac app |
+
+* The iPhone cannot drive a USB receiver, so the iPhone apps are remotes: the Mac does the receiving and streams the picture
+  or sound to the phone over the home network (found automatically with Bonjour). Everything the Mac app can do can be
+  controlled from the phone.
+* There is no Windows version of RTL Radio.
+* `rtltv` is a small macOS command line tool for DVB-T with an antenna aiming mode (`make` in the repository root).
+
+Only the macOS apps are tested with real hardware by the author. The Windows, Android and iPhone builds are compiled from the
+same code and checked to build, but have not been tested on those devices for every release – please report problems.
+
+## RTL TV
+
+The same features on macOS, Windows and Android; the iPhone remote controls all of them on the Mac.
+
+* **Scanning:** automatic scan (Europe / Australia channel plans, VHF and UHF, or your own range) and a manual tuner that
+  works like a radio: step or seek, results are spoken, with a preview of the channels found.
+* **Weak signals:** weak multiplexes stay in the list and their channels are filled in from the network tables of the strong
+  ones. Choosing one keeps listening and starts the picture as soon as the signal allows. The demodulator no longer resets
+  while error correction can still fix the stream.
+* **Antenna aiming:** spoken signal quality, an aiming tone whose pitch follows the quality, and voice aiming that says the
+  share of error-free packets every two seconds – it hears reflections that an average signal level hides.
+* **Signal boost:** per-multiplex receiver tuning (gain stages, image rejection, LO offset, IF filter, demodulator loops),
+  remembered for each frequency. It helps against overload; it cannot add signal the antenna does not deliver.
+* **Watching:** window or full screen, deinterlacing, audio track choice (languages, audio description), DVB subtitles,
+  favourites, rename and reorder channels, the display stays awake while watching.
+* **TV guide:** 7 days, "now on all channels", programme details.
+* **Recording:** record the current channel to a `.ts` file, or pick a programme in the TV guide and choose
+  "Record this programme" – the receiver tunes and records it when it starts.
+* **Frequency calibration:** measures the receiver's crystal error (ppm) on a strong channel and corrects it, or set the
+  ppm by hand. On a receiver with a TCXO, such as the RTL-SDR Blog V4, it is usually close to zero.
+* **Device report** for receivers that do not work, to help add support.
+
+## RTL Radio
+
+The app is organised by what you want to do, in four tabs, the same on macOS, Android and the iPhone remote:
+
+* **Now playing** – frequency, station name and radio text, signal, tuning (step, seek, typed frequency in Hz / kHz / MHz),
+  mode, bandwidth, volume, favourites and recording.
+* **Explore** – everything the app can do, as a list of activities:
+  * *Listen:* FM radio, AM radio, DAB+ digital radio, short wave, air traffic control, marine radio, amateur radio,
+    PMR446 walkie-talkies, CB radio.
+  * *Decode:* aircraft tracking (ADS-B), ships (AIS), APRS, sensors and remotes (433/868 MHz), weather balloons
+    (Vaisala RS41 radiosondes), weather satellite pictures (Meteor-M LRPT).
+  * *Discover:* find FM stations, find AM stations, find everything, mobile networks (which networks are on the air, by
+    band and width only), spectrum analyser with a list of the strongest signals.
+* **Library** – favourites and scan results, filtered as All, Favourites, FM, AM, Found, Mobile and DAB+, with search.
+* **Events** – the live output of the running decoder: aircraft with heights and positions, ships, sensor readings,
+  satellite pictures, or the DAB+ programme list with now-playing text.
+
+Sound and reception:
+
+* **FM:** stereo, RDS (station name, radio text, programme type, clock, alternative frequencies), IF bandwidths
+  56–236 kHz with automatic narrowing, adaptive equaliser against multipath, stereo blend and high-cut driven by
+  multipath, soft mute, and readings of multipath, noise and frequency offset.
+* **AM, SSB, CW, NFM** with noise reduction, noise blanker and synchronous AM.
+* **DAB+:** Band III scan, programme list, next / previous programme (also with headphone buttons), now-playing text that
+  can be spoken.
+* Automatic gain or a gain optimiser, bias-T for antenna amplifiers, squelch, ppm correction.
+* **WAV recording** of broadcast stations only (FM, the AM broadcast bands and DAB+).
+* Android keeps playing with the screen off.
+
+### What the phones do not show
+
+The macOS app also contains decoders for pagers, aircraft text messages (ACARS), TETRA, DMR, GSM and LTE. These carry
+private communications of other people, so **the Android app and the iPhone remote do not offer them**: the Android core
+refuses to start them, and the Mac does not send their output to the phone. No version of the apps decrypts anything.
 
 ## How it works
 
-No TV drivers are needed. The apps switch the RTL2832U into its built-in DVB-T demodulator mode in user space
-(register values from the Linux `rtl2832` / `rtl28xxu` drivers), drive the tuner with librtlsdr (RTL-SDR Blog fork, V4 supported),
-read the MPEG transport stream over USB and parse PAT/PMT/SDT/NIT/EIT themselves.
+No TV or SDR drivers are needed on macOS and Android, and no root on Android.
 
-* macOS: libusb + FFmpeg player (deinterlacing, DVB subtitles), CoreAudio.
-* Windows: same engine cross-compiled with mingw-w64, WPF interface; USB access through **WinUSB**, installed with one click (libwdi,
-  the same driver Zadig installs), with the signed **UsbDk** driver as a fallback. The driver installation writes a detailed log.
-* Android: no root and no driver – the dongle is opened through the Android USB host API (`libusb_wrap_sys_device`); TV playback with
-  LibVLC, radio audio with AAudio.
-* iPhone: the Mac acts as the receiver. RTL TV streams the selected channel as HLS (deinterlaced H.264 + AAC, hardware encoder),
-  RTL Radio streams its audio; both accept remote control over the home network (Bonjour). The iPhone apps use the system player
-  (VoiceOver, AirPlay, background audio).
-* RTL Radio: SDR mode with its own DSP – WFM stereo + RDS decoder, AM / synchronous AM, NFM, SSB, CW, noise reduction, noise blanker,
-  adaptive FM bandwidth / stereo blend / high-cut, automatic gain optimisation, wideband sweeps.
+* **DVB-T:** the RTL2832U has a DVB-T demodulator built in. The apps switch it on from user space (register values from
+  the Linux `rtl2832` / `rtl28xxu` drivers), drive the tuner with librtlsdr (RTL-SDR Blog fork, V4 supported), read the
+  MPEG transport stream over USB and parse the channel and guide tables (PAT, PMT, SDT, NIT, EIT) themselves.
+  Playback uses FFmpeg on macOS and Windows and LibVLC on Android.
+* **Radio:** the receiver runs in SDR mode and all signal processing is done by the apps' own C core (`radio/Core`),
+  shared by macOS and Android.
+* **Windows:** the same TV engine cross-compiled with mingw-w64 and a WPF interface. USB access uses WinUSB, installed with
+  one click (libwdi, the same driver Zadig installs), with the signed UsbDk driver as a fallback.
+* **Android:** the receiver is opened through the Android USB host API (`libusb_wrap_sys_device`); radio audio uses AAudio.
+* **iPhone:** RTL TV on the Mac streams the selected channel as HLS (H.264 + AAC, hardware encoder), RTL Radio streams its
+  sound; both accept remote control over HTTP. Turn on "Allow watching / listening on iPhone" in the Mac app's settings.
+  The iPhone apps use the system player, so VoiceOver, AirPlay, background audio and lock screen controls work.
 
-Limits of the hardware: DVB-T2, DVB-C and DVB-S cannot be received with an RTL2832U (no demodulator, and 3.2 MS/s is too narrow for
-software decoding). The RTL-SDR Blog V4 tunes 0.5–1766 MHz; long wave (below 500 kHz) is practically not received. DVB-T 64-QAM 2/3
-needs a signal of about 21–22 dB MER with this chip.
+Hardware limits: DVB-T2, DVB-C and DVB-S cannot be received with an RTL2832U. The RTL-SDR Blog V4 tunes 0.5–1766 MHz;
+long wave below 500 kHz is practically not received. DVB-T 64-QAM 2/3 needs a fairly strong signal (about 21–22 dB MER).
 
-## Features
+## Installing
 
-**RTL TV**
-* Automatic scan (Europe / Australia, VHF/UHF, custom range), radio-style manual tuner (step / seek, spoken results, preview).
-* Weak multiplexes stay in the list; their channels are filled in from the network tables (NIT + SDT other) of the strong ones.
-  Selecting a weak multiplex keeps watching it ("DX watch") and starts playing when the signal allows.
-* Antenna aiming with spoken signal quality or an aiming tone (pitch follows quality, Android). Voice aiming (Android) says
-  the share of error-free packets every 2 s: it hears multipath notches that the average signal level hides, so a spot a few
-  centimetres away that turns a dead multiplex into a clean picture can be found by ear.
-* Weak multiplexes do not drop out: the demodulator no longer resets itself while Reed-Solomon can still correct the stream.
-* Signal boost: per-multiplex receiver optimisation (tuner gain stages, image rejection, LO offset, IF filter, demodulator loops and
-  interference cancellers), stored per frequency. Helps against overload; it cannot add signal the antenna does not deliver.
-* FFT mode / guard interval preset learned from a strong multiplex for weak ones.
-* Picture in the window or full screen, audio tracks (languages, audio description — alternate tracks are picked up as soon as they
-  carry data, so the menu no longer stays greyed out on a second language), DVB subtitles, 7-day TV guide, "now on all channels",
-  recording to `.ts`, favourites, rename / reorder, device report for unsupported dongles, keeps the display awake while watching.
-* Timer recording from the TV guide: pick a programme and "Record this programme"; the receiver tunes and records it at its start.
-* Frequency (crystal) calibration: measures the dongle's ppm error on a strong channel and applies it, or set the ppm by hand
-  (on a TCXO receiver such as the RTL-SDR Blog V4 it is usually near zero).
-* iPhone remote, laid out like the Mac app: picture, now/next with progress, channel list with filter, search, favourites and the
-  programme on air; control everything – channels, TV guide, automatic and manual scan, gain, bias-T, signal boost, recording on
-  the Mac, receiver state and device report. Full screen in landscape.
-
-**RTL Radio**
-* Tuning dial (arrows, typed frequency with Hz / kHz / MHz), seek over the whole tuning range, live spectrum.
-* FM: stereo, RDS (PS, RT, PTY, PI, CT, AF), TEF6686-style IF bandwidths 56–236 kHz with automatic narrowing,
-  adaptive channel equalizer against multipath (used only when it makes the audio cleaner), multipath-driven stereo blend and
-  high-cut (iMS), soft mute, multipath / USN / frequency offset readings.
-* AM / SSB / CW / NFM with noise reduction, noise blanker and synchronous AM.
-* FM scan with station names, AM scan (LW / MW / SW), all-band station scan, spectrum scan with band identification and CSV export.
-* Memories, WAV recording (macOS), gain optimiser, listening with the screen off (Android).
-* iPhone remote: listen on the iPhone and control frequency, seek, mode, bandwidth, scans, memories, DSP and gain.
+* **macOS:** open the `.dmg` and drag the app to Applications.
+* **Windows:** run the installer or the portable `.exe`; the first start offers to install the USB driver.
+* **Android:** install the `.apk` (allow installing from this source), plug in the receiver with a USB OTG adapter and allow
+  access when asked.
+* **iPhone:** the `.ipa` files are unsigned; install them with AltStore, SideStore or your own developer account.
 
 ## Building
 
-macOS apps (Xcode, Homebrew: `brew install libusb ffmpeg xcodegen`):
+macOS apps (Xcode, and `brew install libusb ffmpeg xcodegen`):
 
     cd app   && ./scripts/package.sh     # RTL TV    -> dist/
     cd radio && ./scripts/package.sh     # RTL Radio -> dist/
 
-Windows (cross-built on macOS/Linux; `brew install mingw-w64 dotnet sevenzip makensis`):
+Windows, cross-built on macOS or Linux (`brew install mingw-w64 dotnet sevenzip makensis`):
 
     cd win && ./scripts/fetch_deps.sh && ./scripts/package.sh   # zip, portable exe, installer
 
-Android (JDK 17, Android SDK API 36, NDK 28, CMake 3.22.1, Gradle 9) – builds RTL TV and RTL Radio:
+Android (JDK 17, Android SDK API 36, NDK 28, CMake 3.22.1, Gradle 9), builds RTL TV and RTL Radio:
 
     cd android && ./scripts/fetch_deps.sh
-    # create android/keystore.properties with storeFile, storePassword, keyAlias, keyPassword of your own key
+    # create android/keystore.properties with storeFile, storePassword, keyAlias and keyPassword of your own key
     ./scripts/build.sh
 
-iPhone (unsigned `.ipa` files; sign them with AltStore / SideStore or your own developer account):
+iPhone (unsigned `.ipa` files):
 
     cd ios && ./scripts/build_ipa.sh
 
-Command line tool: `make` in the repository root. Experiments and measurements: `app/tests/` (DVB-T), `radio/tests/` (FM DSP).
+Version numbers come from the projects (`project.yml`, the `.csproj`, `build.gradle`), so the packages are named after them.
+Experiments and measurements are in `app/tests/` (DVB-T) and `radio/tests/` (FM signal processing).
 
-## License
+## Licence
 
-GPL-3.0-or-later (until 2026-12-21 the project was GPL-2.0-or-later). Includes librtlsdr (GPL-2.0+, RTL-SDR Blog fork),
-register values from the Linux kernel drivers (GPL-2.0+), FFmpeg (LGPL/GPL), libusb (LGPL-2.1), LibVLC (LGPL-2.1, Android),
-UsbDk (Apache-2.0, Windows), libwdi wdi-simple (LGPL-3.0, Windows WinUSB installer), RDS character table from redsea (MIT).
-RTL Radio decoders include device decoders from rtl_433 (GPL-2.0-or-later, `vendor/rtl_433`), FAAD2 2.11.4 for DAB+ audio
-(GPL-2.0-or-later, `vendor/faad2`; "Code from FAAD2 is copyright (c) Nero AG, www.nero.com") and mbelib for DMR speech
-(ISC, `radio/Core/mbe`, see `COPYRIGHT-mbelib.txt`); the DMR AMBE interleave table is from DSD (ISC).
-All of these licences are compatible with GPL-3.0-or-later.
+GPL-3.0-or-later (until 2026-12-21 the project was GPL-2.0-or-later).
 
-TETRA speech output (optional, off by default): clear TETRA calls can be turned into audio with the
-OpenACELP codec (GPL-3.0-or-later, compatible with this project's licence). To build with it, put OpenACELP
-in `vendor/openacelp`, add `../vendor/openacelp/src` to the sources and `../vendor/openacelp/include` to the
-header paths in `radio/project.yml`, and define `TETRA_VOICE`.
+Included third-party code: librtlsdr (GPL-2.0-or-later, RTL-SDR Blog fork), register values from the Linux kernel drivers
+(GPL-2.0-or-later), FFmpeg (LGPL / GPL), libusb (LGPL-2.1), LibVLC (LGPL-2.1, Android), UsbDk (Apache-2.0, Windows),
+libwdi wdi-simple (LGPL-3.0, Windows driver installer), the RDS character table from redsea (MIT), device decoders from
+rtl_433 (GPL-2.0-or-later, `vendor/rtl_433`), FAAD2 2.11.4 for DAB+ audio (GPL-2.0-or-later, `vendor/faad2`; "Code from
+FAAD2 is copyright (c) Nero AG, www.nero.com"), and mbelib (ISC, `radio/Core/mbe`, see `COPYRIGHT-mbelib.txt`) with the
+AMBE interleave table from DSD (ISC). All of these licences are compatible with GPL-3.0-or-later.

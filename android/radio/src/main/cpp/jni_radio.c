@@ -1,6 +1,7 @@
 /* JNI bridge for RTL Radio (Android) – wraps radio/Core/sdrcore. GPL-3.0-or-later */
 #include <jni.h>
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include "sdrcore.h"
 
@@ -23,7 +24,20 @@ JNIEXPORT void JNICALL FN(setGain)(JNIEnv *env, jclass cls, jlong c, jint g) { (
 JNIEXPORT void JNICALL FN(setBias)(JNIEnv *env, jclass cls, jlong c, jboolean on) { (void)env; (void)cls; sdr_set_bias_tee(CTX(c), on); }
 JNIEXPORT void JNICALL FN(setPpm)(JNIEnv *env, jclass cls, jlong c, jint p) { (void)env; (void)cls; sdr_set_ppm(CTX(c), p); }
 JNIEXPORT void JNICALL FN(tune)(JNIEnv *env, jclass cls, jlong c, jint f) { (void)env; (void)cls; sdr_tune(CTX(c), (uint32_t)f); }
-JNIEXPORT void JNICALL FN(setMode)(JNIEnv *env, jclass cls, jlong c, jint m, jint bw) { (void)env; (void)cls; sdr_set_mode(CTX(c), m, bw); }
+/* Decoders offered on Android: broadcast, aircraft/ship/amateur telemetry, sensors, sondes, weather
+   pictures. Modes that would surface other people's private communications are not offered. */
+static int mode_allowed(int m)
+{
+	return m < SDR_ADSB || m == SDR_ADSB || m == SDR_AIS || m == SDR_APRS || m == SDR_ISM || m == SDR_LRPT
+		|| m == SDR_SONDE || m == SDR_DAB;
+}
+JNIEXPORT void JNICALL FN(setMode)(JNIEnv *env, jclass cls, jlong c, jint m, jint bw)
+{
+	(void)env; (void)cls;
+	if (!mode_allowed(m)) { m = SDR_WFM; bw = 0; }
+	sdr_set_mode(CTX(c), m, bw);
+}
+JNIEXPORT jint JNICALL FN(modeHomeFreq)(JNIEnv *env, jclass cls, jint m) { (void)env; (void)cls; return (jint)sdr_mode_home_freq(m); }
 JNIEXPORT void JNICALL FN(setVolume)(JNIEnv *env, jclass cls, jlong c, jfloat v) { (void)env; (void)cls; sdr_set_volume(CTX(c), v); }
 JNIEXPORT void JNICALL FN(setMuted)(JNIEnv *env, jclass cls, jlong c, jboolean m) { (void)env; (void)cls; sdr_set_muted(CTX(c), m); }
 JNIEXPORT void JNICALL FN(setSquelch)(JNIEnv *env, jclass cls, jlong c, jdouble s) { (void)env; (void)cls; sdr_set_squelch(CTX(c), s); }
@@ -116,3 +130,100 @@ JNIEXPORT jfloatArray JNICALL FN(sweep)(JNIEnv *env, jclass cls, jlong c, jdoubl
 }
 
 JNIEXPORT jboolean JNICALL FN(cancelled)(JNIEnv *env, jclass cls) { (void)env; (void)cls; return g_cancel != 0; }
+
+
+/* ---- decoded items: JSON array [{k,id,f,ti,tx,la,lo,v1,v2,v3,t}] ---- */
+JNIEXPORT jstring JNICALL FN(pollItems)(JNIEnv *env, jclass cls, jlong c)
+{
+	(void)cls;
+	static sdr_item it[128];
+	int n = sdr_poll_items(CTX(c), it, 128);
+	size_t cap = 1024 + (size_t)n * 640, k = 0;
+	char *out = malloc(cap);
+	if (!out) return (*env)->NewStringUTF(env, "[]");
+	out[k++] = '[';
+	int first = 1;
+	for (int i = 0; i < n; i++) {
+		if (it[i].kind == SDR_IT_PAGER || it[i].kind == SDR_IT_CELL) continue;
+		char ti[200], tx[1000];
+		json_str(ti, sizeof ti, it[i].title);
+		json_str(tx, sizeof tx, it[i].text);
+		k += (size_t)snprintf(out + k, cap - k, "%s{\"k\":%d,\"id\":%u,\"f\":%d,\"ti\":%s,\"tx\":%s,\"la\":%.6f,\"lo\":%.6f,\"v1\":%.3f,\"v2\":%.3f,\"v3\":%.3f,\"t\":%.0f}",
+			first ? "" : ",", it[i].kind, it[i].id, it[i].flags, ti, tx, it[i].lat, it[i].lon, it[i].v1, it[i].v2, it[i].v3, it[i].t);
+		first = 0;
+	}
+	out[k++] = ']'; out[k] = 0;
+	jstring r = (*env)->NewStringUTF(env, out);
+	free(out);
+	return r;
+}
+
+/* ---- DAB ---- */
+JNIEXPORT jint JNICALL FN(dabChannelCount)(JNIEnv *env, jclass cls) { (void)env; (void)cls; return dab_channel_count(); }
+JNIEXPORT jint JNICALL FN(dabChannelFreq)(JNIEnv *env, jclass cls, jint i) { (void)env; (void)cls; return (jint)dab_channel_freq(i); }
+JNIEXPORT jstring JNICALL FN(dabChannelName)(JNIEnv *env, jclass cls, jint i) { (void)cls; return (*env)->NewStringUTF(env, dab_channel_name(i)); }
+JNIEXPORT void JNICALL FN(dabSelect)(JNIEnv *env, jclass cls, jlong c, jint sid) { (void)env; (void)cls; sdr_dab_select(CTX(c), (uint32_t)sid); }
+/* {"on":0} when DAB is not running */
+JNIEXPORT jstring JNICALL FN(dabStatus)(JNIEnv *env, jclass cls, jlong c)
+{
+	(void)cls;
+	dab_status st;
+	memset(&st, 0, sizeof st);
+	if (!sdr_dab_status(CTX(c), &st)) return (*env)->NewStringUTF(env, "{\"on\":0}");
+	static dab_service sv[DAB_MAX_SERVICES];
+	int n = sdr_dab_services(CTX(c), sv, DAB_MAX_SERVICES);
+	size_t cap = 4096 + (size_t)n * 256, k = 0;
+	char *out = malloc(cap);
+	if (!out) return (*env)->NewStringUTF(env, "{\"on\":0}");
+	char en[200], dls[900], au[200];
+	json_str(en, sizeof en, st.ensemble);
+	json_str(dls, sizeof dls, st.dls);
+	json_str(au, sizeof au, st.audio_desc);
+	int q = st.au_total > 0 ? (int)(100.0 * st.au_ok / st.au_total + 0.5) : 0;
+	k += (size_t)snprintf(out + k, cap - k, "{\"on\":1,\"sync\":%d,\"ens\":%s,\"sel\":%u,\"dls\":%s,\"au\":%s,\"q\":%d,\"snr\":%.0f,\"sv\":[",
+		st.sync, en, st.sel_sid, dls, au, q, st.snr_db);
+	for (int i = 0; i < n; i++) {
+		char lb[200];
+		json_str(lb, sizeof lb, sv[i].label);
+		k += (size_t)snprintf(out + k, cap - k, "%s{\"sid\":%u,\"l\":%s,\"br\":%d,\"p\":%d}", i ? "," : "", sv[i].sid, lb, sv[i].bitrate, sv[i].dabplus);
+	}
+	snprintf(out + k, cap - k, "]}");
+	jstring r = (*env)->NewStringUTF(env, out);
+	free(out);
+	return r;
+}
+
+/* ---- weather satellite picture: {width, apid, rows} and 8-bit grey rows ---- */
+JNIEXPORT jintArray JNICALL FN(imageInfo)(JNIEnv *env, jclass cls, jlong c, jint ch)
+{
+	(void)cls;
+	int apid = 0, rows = 0;
+	int w = sdr_image_info(CTX(c), ch, &apid, &rows);
+	jint v[3] = {w, apid, rows};
+	jintArray a = (*env)->NewIntArray(env, 3);
+	(*env)->SetIntArrayRegion(env, a, 0, 3, v);
+	return a;
+}
+JNIEXPORT jbyteArray JNICALL FN(imageCopy)(JNIEnv *env, jclass cls, jlong c, jint ch, jint width, jint rows)
+{
+	(void)cls;
+	if (width <= 0 || rows <= 0) return (*env)->NewByteArray(env, 0);
+	uint8_t *buf = malloc((size_t)width * (size_t)rows);
+	if (!buf) return (*env)->NewByteArray(env, 0);
+	int got = sdr_image_copy(CTX(c), ch, buf, rows);
+	jbyteArray a = (*env)->NewByteArray(env, got * width);
+	(*env)->SetByteArrayRegion(env, a, 0, got * width, (const jbyte *)buf);
+	free(buf);
+	return a;
+}
+
+/* ---- WAV recording (broadcast listening only; the app decides when it is offered) ---- */
+JNIEXPORT jboolean JNICALL FN(recordStart)(JNIEnv *env, jclass cls, jlong c, jstring path)
+{
+	(void)cls;
+	const char *p = (*env)->GetStringUTFChars(env, path, NULL);
+	int r = sdr_record_start(CTX(c), p);
+	(*env)->ReleaseStringUTFChars(env, path, p);
+	return r == 0;
+}
+JNIEXPORT void JNICALL FN(recordStop)(JNIEnv *env, jclass cls, jlong c) { (void)env; (void)cls; sdr_record_stop(CTX(c)); }

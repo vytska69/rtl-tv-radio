@@ -131,6 +131,7 @@ enum L10n {
         "Name": "Pavadinimas",
         "Save": "Išsaugoti",
         "Cancel": "Atšaukti",
+        "Recording is available for broadcast stations only (FM, AM broadcast bands, DAB+).": "Įrašyti galima tik transliuojamas stotis (FM, AM transliacijų juostas, DAB+).",
         "No memories yet": "Atmintyje dar nieko nėra",
         "Settings": "Nustatymai",
         "General": "Bendri",
