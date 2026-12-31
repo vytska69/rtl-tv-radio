@@ -5,7 +5,7 @@ Unicode true
 
 !define APPNAME "RTL TV"
 !ifndef VERSION
-  !define VERSION "2.0"
+  !define VERSION "2.1"
 !endif
 Name "${APPNAME} ${VERSION}"
 OutFile "..\dist\RTL-TV-Setup-${VERSION}.exe"

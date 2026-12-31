@@ -167,6 +167,8 @@ struct dvb_ctx {
 	uint8_t *iq_buf;
 	size_t iq_need, iq_got, iq_skip;
 	int user_gain;
+	int auto_gain;                     /* gain in use when user_gain < 0 (own control, not the tuner AGC) */
+	struct { uint32_t f; int g; } ag_cache[16]; int ag_next;
 	int known_mode_gi;  /* FFT mode + guard interval seen on a locked multiplex (-1 unknown) */
 	int def0a;          /* tuner reg 0x0a after init (filter calibration) */
 	dvb_tuning tun;
@@ -1050,6 +1052,7 @@ dvb_ctx *dvb_open(int index, int gain, int bias, char *err, size_t errlen)
 
 	if (bias) rtlsdr_set_bias_tee(c->dev, 1);
 	c->user_gain = gain;
+	c->auto_gain = 297;
 	apply_gain(c, gain);
 	demod_init(c);
 	rtlsdr_set_tuner_bandwidth(c->dev, 8000000);
@@ -1098,9 +1101,94 @@ static void apply_gain(dvb_ctx *c, int gain)
 		rtlsdr_set_tuner_gain_mode(c->dev, 1);
 		rtlsdr_set_tuner_gain(c->dev, gain > 496 ? 496 : gain);
 	} else {
+		/* "automatic": our own choice per multiplex (auto_gain_search), never the R828D AGC.
+		   The tuner AGC drives the gain to the top on a strong signal and the 8-bit ADC overloads:
+		   measured with a directional antenna, no lock on 474/658 MHz and PER 0.5 on 570 MHz,
+		   while a fixed 29.7 dB gave CNR 24-25 dB and PER 0. */
 		r82xx_vga_code = -1;
-		rtlsdr_set_tuner_gain_mode(c->dev, 0);
+		rtlsdr_set_tuner_gain_mode(c->dev, 1);
+		rtlsdr_set_tuner_gain(c->dev, c->auto_gain > 0 ? c->auto_gain : 297);
 	}
+}
+
+/* ---- own automatic gain: the gain with the best CNR of the multiplex just tuned ---- */
+/* above 49.6 dB the IF VGA is raised (apply_gain), up to 56.6 dB here: only a weak multiplex climbs that far */
+static const int ag_steps[] = {77, 125, 166, 207, 254, 297, 338, 372, 402, 445, 496, 531, 566};
+#define AG_N ((int)(sizeof ag_steps / sizeof ag_steps[0]))
+
+static int ag_cached(dvb_ctx *c, uint32_t f)
+{
+	for (int i = 0; i < 16; i++) if (c->ag_cache[i].f == f) return c->ag_cache[i].g;
+	return 0;
+}
+
+static void ag_store(dvb_ctx *c, uint32_t f, int g)
+{
+	for (int i = 0; i < 16; i++) if (c->ag_cache[i].f == f) { c->ag_cache[i].g = g; return; }
+	c->ag_cache[c->ag_next].f = f; c->ag_cache[c->ag_next].g = g;
+	c->ag_next = (c->ag_next + 1) % 16;
+}
+
+static void ag_set(dvb_ctx *c, int g)
+{
+	pthread_mutex_lock(&c->usb_lk);
+	c->auto_gain = g;
+	apply_gain(c, -1);
+	rtlsdr_set_i2c_repeater(c->dev, 0);
+	pthread_mutex_unlock(&c->usb_lk);
+}
+
+/* CNR (dB) at the gain in use; settles in ~200 ms after a gain change. Heavy bit errors = overload. */
+static double ag_score(dvb_ctx *c)
+{
+	double sum = 0; int n = 0, ber = 0;
+	usleep(200000);
+	for (int k = 0; k < 3; k++) {
+		usleep(80000);
+		pthread_mutex_lock(&c->usb_lk);
+		int st = (int)frd(c, FSM_STAGE);
+		if (st >= 10) {
+			uint8_t t0 = drd(c, 0x33c);
+			int con = (t0 >> 2) & 3, hie = (t0 >> 4) & 7;
+			uint16_t raw = (uint16_t)((drd(c, 0x40c) << 8) | drd(c, 0x40d));
+			static const double cst[3][4] = {
+				{85387325, 85387325, 85387325, 85387325},
+				{86676178, 86676178, 87167949, 87795660},
+				{87659938, 87659938, 87885178, 88241743},
+			};
+			if (con < 3 && hie < 4 && raw) { sum += (cst[con][hie] / 16777216.0 - log10(raw)) * 10.0; n++; }
+			int b = (drd(c, 0x34e) << 8) | drd(c, 0x34f);
+			if (b > ber) ber = b;
+		}
+		pthread_mutex_unlock(&c->usb_lk);
+	}
+	if (!n) return -100;
+	return sum / n - (ber > 10000 ? 3.0 : 0.0);
+}
+
+/* hill climb over ag_steps from the gain in use; only when the multiplex shows an OFDM signal */
+static int auto_gain_search(dvb_ctx *c, uint32_t freq)
+{
+	pthread_mutex_lock(&c->usb_lk);
+	int st = (int)frd(c, FSM_STAGE);
+	pthread_mutex_unlock(&c->usb_lk);
+	if (st < 10) return 0;                     /* no OFDM here: keep the scan fast */
+	int i = 0;
+	for (int k = 0; k < AG_N; k++) if (ag_steps[k] <= c->auto_gain) i = k;
+	double best = ag_score(c);
+	if (best <= -100) return 0;
+	int moved = 0;
+	for (int dir = 1; dir >= -1; dir -= 2) {
+		while (i + dir >= 0 && i + dir < AG_N) {
+			ag_set(c, ag_steps[i + dir]);
+			double s = ag_score(c);
+			if (s > best + 0.3) { best = s; i += dir; moved = 1; }
+			else { ag_set(c, ag_steps[i]); break; }
+		}
+		if (moved) break;
+	}
+	ag_store(c, freq, ag_steps[i]);
+	return 1;
 }
 
 void dvb_set_gain(dvb_ctx *c, int gain)
@@ -1159,6 +1247,12 @@ int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int 
 		rtlsdr_set_tuner_bandwidth(c->dev, bw);
 		c->cur_bw = bw;
 	}
+	int own_agc = c->user_gain < 0 && !c->tun.valid;   /* own automatic gain, see auto_gain_search */
+	if (own_agc) {
+		int g = ag_cached(c, freq);
+		c->auto_gain = g ? g : 297;
+		apply_gain(c, -1);
+	}
 	dwr(c, 0x15f, (uint8_t)(drd(c, 0x15f) & ~1));   /* automatic mode detection first */
 	int r = rtlsdr_set_center_freq(c->dev, (uint32_t)((int64_t)freq + lo_off));
 	rtlsdr_set_i2c_repeater(c->dev, 0);
@@ -1199,6 +1293,28 @@ int dvb_tune_offset(dvb_ctx *c, uint32_t freq, uint32_t bw, int32_t lo_off, int 
 			int m = drd(c, 0x351) & 7;     /* mode_gi_idx: bit 2 = 8K, bits 1:0 = guard interval */
 			pthread_mutex_unlock(&c->usb_lk);
 			if ((drd_ok_mode(m)) && !(drd_preset(c))) c->known_mode_gi = m;
+		}
+		/* no OFDM at the start gain: maybe a weak multiplex, look again with more gain */
+		if (own_agc && !locked && timeout_ms >= 1500 && !ag_cached(c, freq) && c->auto_gain < 445) {
+			static const int up[] = {445, 531};
+			for (int k = 0; k < 2; k++) {
+				ag_set(c, up[k]);
+				pthread_mutex_lock(&c->usb_lk);
+				fwr(c, SOFT_RST, 1);
+				fwr(c, SOFT_RST, 0);
+				pthread_mutex_unlock(&c->usb_lk);
+				int st = 0;
+				for (int t = 0; t < 900 && st < 10; t += 50) { usleep(50000); st = fsm(c); }
+				if (st >= 10) break;
+			}
+			pthread_mutex_lock(&c->usb_lk);
+			int st = (int)frd(c, FSM_STAGE);
+			pthread_mutex_unlock(&c->usb_lk);
+			if (st < 10) ag_set(c, 297);
+		}
+		/* search once per multiplex; later tunes reuse the stored gain (zapping stays fast) */
+		if (own_agc && timeout_ms >= 1000 && !ag_cached(c, freq) && auto_gain_search(c, freq)) {
+			if (!locked) for (int t = 0; t < 2000; t += 50) { usleep(50000); if (fsm(c) == 11) { locked = 1; break; } }
 		}
 	}
 	pthread_mutex_lock(&c->rx_lk);
