@@ -8,6 +8,8 @@ cd "$(dirname "$0")/.."
 mkdir -p deps && cd deps
 gh release download -R BtbN/FFmpeg-Builds latest -p "ffmpeg-n9.1-latest-$FFARCH-lgpl-shared-9.1.zip" --clobber
 gh release download -R libusb/libusb v1.0.30 -p "libusb-1.0.30.7z" --clobber
+# the ready-made ARM64 libusb needs the Visual C++ runtime, which a new computer lacks: build_core.sh builds it from source
+[ "$ARCH" = arm64 ] && gh release download -R libusb/libusb v1.0.30 -p "libusb-1.0.30.tar.bz2" --clobber && tar xjf libusb-1.0.30.tar.bz2
 # UsbDk exists for x64 only
 [ "$ARCH" = arm64 ] || gh release download -R daynix/UsbDk v1.00-22 -p "UsbDk_1.0.22_x64.msi" --clobber
 mkdir -p ffmpeg libusb

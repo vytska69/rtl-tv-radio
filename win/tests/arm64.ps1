@@ -51,6 +51,14 @@ function TryApp($exe, $label) {
 $setup = Get-ChildItem $Dist -Filter 'RTL-TV-Setup-*-arm64.exe' | Select-Object -First 1
 $portable = Get-ChildItem $Dist -Filter 'RTL-TV-*-portable-arm64.exe' | Select-Object -First 1
 
+# a new computer has no Visual C++ runtime, this test machine does: hide it
+foreach ($f in Get-ChildItem "$env:SystemRoot\System32\*" -Include 'vcruntime140*.dll', 'msvcp140*.dll', 'concrt140.dll') {
+    takeown /f $f.FullName /a | Out-Null
+    icacls $f.FullName /grant '*S-1-5-32-544:F' | Out-Null
+    Rename-Item $f.FullName "$($f.Name).hidden"
+}
+Check 'no Visual C++ runtime on this machine' (!(Test-Path "$env:SystemRoot\System32\vcruntime140.dll"))
+
 '--- installer'
 $p = Start-Process $setup.FullName '/S' -PassThru -Wait
 Check "installer exit code $($p.ExitCode)" ($p.ExitCode -eq 0)
