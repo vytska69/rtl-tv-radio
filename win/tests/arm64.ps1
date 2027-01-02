@@ -29,8 +29,15 @@ function Shot($name) {
     [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
     $bmp.Save((Join-Path (Resolve-Path $Result) $name))
 }
+function CheckReceivers($when) {
+    $dev = @(Get-CimInstance Win32_PnPEntity | Where-Object DeviceID -like 'ROOT\RTLTEST\*')
+    $dev | ForEach-Object { "      $($_.HardwareID): $($_.Name), service $($_.Service), code $($_.ConfigManagerErrorCode)" }
+    Check "WinUSB does not take the receiver as a whole, $when" (!($dev | Where-Object { $_.HardwareID -contains $whole -and $_.Service }))
+    $dev = @($dev | Where-Object { $_.HardwareID -notcontains $whole })
+    Check "Windows gives WinUSB to all pretend receivers, $when" (($dev.Count -eq $fake.Count) -and !($dev | Where-Object { $_.Service -ne 'WinUSB' -or $_.Name -notlike 'RTL-SDR*' }))
+}
 # starts an exe, returns what a screen reader finds in its window
-function TryApp($exe, $label) {
+function TryApp($exe, $label, $then) {
     $p = Start-Process $exe -PassThru
     $w = Window $p
     Check "$label starts and shows its window" ($null -ne $w)
@@ -43,6 +50,7 @@ function TryApp($exe, $label) {
     Check "$label says that there is no receiver and offers the driver" (($n -match '^Button: Install driver').Count -gt 0)
     Check "$label is still running" (!$p.HasExited)
     Check "$label loads the engine as ARM64" (($p.Modules | Where-Object ModuleName -eq 'rtltvcore.dll') -ne $null)
+    if ($then) { & $then $w }
     Stop-Process $p -Force
     Start-Sleep 2
 }
@@ -106,11 +114,7 @@ $log | ForEach-Object { "      $_" }
 $drv = (pnputil /enum-drivers) -join "`n" -split "`n`n" | Where-Object { $_ -match 'rtl-sdr\.inf' }
 $drv
 Check 'the WinUSB package is in the driver store' (@($drv).Count -ge 1)
-$dev = @(Get-CimInstance Win32_PnPEntity | Where-Object DeviceID -like 'ROOT\RTLTEST\*')
-$dev | ForEach-Object { "      $($_.HardwareID): $($_.Name), service $($_.Service), code $($_.ConfigManagerErrorCode)" }
-Check 'WinUSB does not take the receiver as a whole' (!($dev | Where-Object { $_.HardwareID -contains $whole -and $_.Service }))
-$dev = @($dev | Where-Object { $_.HardwareID -notcontains $whole })
-Check 'Windows gives WinUSB to all pretend receivers' (($dev.Count -eq $fake.Count) -and !($dev | Where-Object { $_.Service -ne 'WinUSB' -or $_.Name -notlike 'RTL-SDR*' }))
+CheckReceivers 'after setup'
 
 '--- app'
 TryApp "$dir\RTLTV.exe" 'installed'
@@ -124,7 +128,23 @@ foreach ($ts in 'h264', 'mpeg2') {
 }
 
 '--- portable exe'
-TryApp $portable.FullName 'portable'
+# without the driver: remove it, then press the button in the app
+$oem = [regex]::Match((@($drv) -join ''), 'oem\d+\.inf').Value
+pnputil /delete-driver $oem /uninstall /force
+Check 'the driver is removed for the next test' (!(Get-CimInstance Win32_PnPEntity | Where-Object { $_.DeviceID -like 'ROOT\RTLTEST\*' -and $_.Service }))
+TryApp $portable.FullName 'portable' {
+    param($w)
+    $c = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Install driver')
+    $button = $w.FindAll('Descendants', $c) | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' } | Select-Object -First 1
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $log = "$env:APPDATA\RTL TV\driver-install.log"
+    for ($i = 0; $i -lt 240; $i++) { Start-Sleep 1; if ((Get-Content $log -Raw -ErrorAction SilentlyContinue) -match 'opening the receiver') { break } }
+    Start-Sleep 3
+    Copy-Item $log $Result
+    Shot 'driver-log.png'
+    Get-Content $log | Where-Object { $_ -notmatch 'libwdi:' } | ForEach-Object { "      $_" }
+    CheckReceivers "after the button in the app, $i s"
+}
 
 '--- uninstall'
 Start-Process "$dir\Uninstall.exe" '/S' -Wait
