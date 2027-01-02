@@ -51,7 +51,7 @@ function TryApp($exe, $label) {
 $setup = Get-ChildItem $Dist -Filter 'RTL-TV-Setup-*-arm64.exe' | Select-Object -First 1
 $portable = Get-ChildItem $Dist -Filter 'RTL-TV-*-portable-arm64.exe' | Select-Object -First 1
 
-# makes device nodes for pretend receivers (compiled here: the compiler needs the runtime that is hidden below)
+# makes device nodes for pretend receivers
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class FakeUsb {
@@ -73,8 +73,8 @@ public static class FakeUsb {
 }
 '@
 
-# a new computer has no Visual C++ runtime, this test machine does: hide it
-foreach ($f in Get-ChildItem "$env:SystemRoot\System32\*" -Include 'vcruntime140*.dll', 'msvcp140*.dll', 'concrt140.dll') {
+# a new computer has no Visual C++ runtime, this test machine does: hide it (the _clr0400 files belong to Windows)
+foreach ($f in Get-ChildItem "$env:SystemRoot\System32\*" -Include 'vcruntime140*.dll', 'msvcp140*.dll', 'concrt140.dll' -Exclude '*_clr0400.dll') {
     takeown /f $f.FullName /a | Out-Null
     icacls $f.FullName /grant '*S-1-5-32-544:F' | Out-Null
     Rename-Item $f.FullName "$($f.Name).hidden"

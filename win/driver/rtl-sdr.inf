@@ -1,5 +1,6 @@
 ; WinUSB for every receiver the app knows (the list in vendor/rtlsdr/librtlsdr.c), Windows on ARM64.
 ; libwdi (wdi-simple --external) signs it on the user's computer with a certificate made there. Windows itself has the driver.
+; Keep Unix line ends: libwdi cannot read the file with Windows ones (it writes those itself).
 ; MI_00 = TV/SDR data, MI_01 = infrared remote. Never add the identifier without MI: it is also the whole receiver's,
 ; and WinUSB would then take the place of the Windows driver that splits it into these two parts.
 [Version]

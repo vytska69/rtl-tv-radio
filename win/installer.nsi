@@ -96,11 +96,11 @@ Section "$(SecDrv)" SEC_DRV
   ; WinUSB for every known receiver (driver\rtl-sdr.inf, signed and stored by libwdi wdi-simple), connected now or later
   Delete "$INSTDIR\driver\UsbDk*.msi" ; left by an x64 version installed here before
   DetailPrint "$(DrvWait)"
-  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$INSTDIR\driver\wdi-simple.exe" --external "$INSTDIR\driver\rtl-sdr.inf" --vid 0x0BDA --pid 0x2838 --iid 0 --name "RTL-SDR (RTL2832U)" --type 0 --dest "$TEMP\rtltv-driver" --stealth-cert --timeout 120000 --log 0 >"$INSTDIR\driver\setup-driver.log" 2>&1"'
+  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c "cd /d "$INSTDIR\driver" && wdi-simple.exe --external rtl-sdr.inf --vid 0x0BDA --pid 0x2838 --iid 0 --name "RTL-SDR (RTL2832U)" --type 0 --dest "$WINDIR\Temp\rtltv-driver" --stealth-cert --timeout 120000 --log 0 >"$INSTDIR\driver\setup-driver.log" 2>&1"'
   Pop $0
   ${If} $0 == "0"
     ; give it to the receivers that are connected (setup is a 32-bit program, pnputil is in the real System32)
-    nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$WINDIR\Sysnative\pnputil.exe" /add-driver "$TEMP\rtltv-driver\rtl-sdr.inf" /install >>"$INSTDIR\driver\setup-driver.log" 2>&1"'
+    nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$WINDIR\Sysnative\pnputil.exe" /add-driver "$WINDIR\Temp\rtltv-driver\rtl-sdr.inf" /install >>"$INSTDIR\driver\setup-driver.log" 2>&1"'
     Pop $0
   ${Else}
     DetailPrint "$(DrvFail)"

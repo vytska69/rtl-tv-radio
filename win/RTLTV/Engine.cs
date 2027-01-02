@@ -385,11 +385,14 @@ public sealed class Engine : INotifyPropertyChanged
                         {
                             // one inf for every receiver and interface: sign it and put it in the driver store, then let
                             // Windows give it to what is connected (pnputil fails when nothing is, that is fine)
-                            b.AppendLine($"\"{wdi}\" {common} --iid 0 --external \"{inf}\" >>\"{log}\" 2>&1");
+                            // (bare file names and a folder of Windows: wdi-simple cannot take paths with letters like "š")
+                            var store = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp", "rtltv-driver");
+                            b.AppendLine($"cd /d \"{Path.GetDirectoryName(wdi)}\"");
+                            b.AppendLine($"wdi-simple.exe {common.Replace(dest, store)} --iid 0 --external rtl-sdr.inf >>\"{log}\" 2>&1");
                             b.AppendLine("set R=%errorlevel%");
                             b.AppendLine($">>\"{log}\" echo wdi-simple exit code %R%");
                             b.AppendLine("if not \"%R%\"==\"0\" exit /b %R%");
-                            b.AppendLine($"pnputil /add-driver \"{Path.Combine(dest, "rtl-sdr.inf")}\" /install >>\"{log}\" 2>&1");
+                            b.AppendLine($"pnputil /add-driver \"{Path.Combine(store, "rtl-sdr.inf")}\" /install >>\"{log}\" 2>&1");
                             b.AppendLine("exit /b 0");
                         }
                         b.AppendLine($">>\"{log}\" echo.");
