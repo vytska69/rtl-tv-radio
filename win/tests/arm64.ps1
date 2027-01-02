@@ -65,7 +65,7 @@ Check 'the programs and libraries are ARM64' (($natives.Count -ge 9) -and !($nat
 Copy-Item "$dir\driver\setup-driver.log" $Result -ErrorAction SilentlyContinue
 $log = Get-Content "$dir\driver\setup-driver.log" -ErrorAction SilentlyContinue
 $log | ForEach-Object { "      $_" }
-$drv = (pnputil /enum-drivers) -join "`n" -split "`n`n" | Where-Object { $_ -match 'RTL TV' }
+$drv = (pnputil /enum-drivers) -join "`n" -split "`n`n" | Where-Object { $_ -match 'usb_device\.inf' }
 $drv
 Check 'WinUSB for both receivers, TV and infrared part, is in the driver store' (@($drv).Count -ge 4)
 

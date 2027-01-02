@@ -13,21 +13,30 @@ static void on_event(int ev, void *user) { (void)user; if (ev >= 0 && ev < 16) I
 #define FN(name) __typeof__(name) *p_##name = (__typeof__(name) *)(void *)GetProcAddress(dll, #name); \
 	if (!p_##name) { printf("missing export: %s\n", #name); return 2; }
 
-/* number of different colours on a grid over the window: 1 = nothing was drawn */
-static int colours(HWND w)
+/* copies the window once and returns the number of different colours on a grid (1 = nothing was drawn);
+ * *sum is a fingerprint of the picture, so that new pictures can be counted */
+static int look(HWND w, unsigned *sum)
 {
-	COLORREF c[256];
+	static uint32_t px[360 * 640], c[256];
+	BITMAPINFO bi = {{sizeof(BITMAPINFOHEADER), 640, -360, 1, 32, BI_RGB, 0, 0, 0, 0, 0}, {{0, 0, 0, 0}}};
+	HDC dc = GetDC(w), mem = CreateCompatibleDC(dc);
+	HBITMAP bmp = CreateCompatibleBitmap(dc, 640, 360);
+	HGDIOBJ old = SelectObject(mem, bmp);
+	BitBlt(mem, 0, 0, 640, 360, dc, 0, 0, SRCCOPY);
+	SelectObject(mem, old);
+	GetDIBits(dc, bmp, 0, 360, px, &bi, DIB_RGB_COLORS);
+	DeleteObject(bmp);
+	DeleteDC(mem);
+	ReleaseDC(w, dc);
 	int n = 0;
-	RECT r;
-	GetClientRect(w, &r);
-	HDC dc = GetDC(w);
-	for (int y = 0; y < 12; y++) for (int x = 0; x < 16; x++) {
-		COLORREF v = GetPixel(dc, (2 * x + 1) * r.right / 32, (2 * y + 1) * r.bottom / 24);
+	*sum = 2166136261u;
+	for (int k = 0; k < 360 * 640; k++) *sum = (*sum ^ px[k]) * 16777619u;
+	for (int y = 15; y < 360; y += 30) for (int x = 20; x < 640; x += 40) {
+		uint32_t v = px[y * 640 + x];
 		int i = 0;
 		while (i < n && c[i] != v) i++;
 		if (i == n) c[n++] = v;
 	}
-	ReleaseDC(w, dc);
 	return n;
 }
 
@@ -54,8 +63,8 @@ int main(int argc, char **argv)
 
 	static uint8_t buf[188 * 2048];
 	long fed = 0;
-	int best = 0, changes = 0;
-	COLORREF last = 0;
+	int best = 0, pictures = 0, looks = 0;
+	unsigned last = 0, sum;
 	ULONGLONG t0 = GetTickCount64();
 	while (GetTickCount64() - t0 < (ULONGLONG)(secs * 1000)) {
 		MSG m;
@@ -68,13 +77,11 @@ int main(int argc, char **argv)
 			p_player_feed(buf, r, p);
 			fed += (long)r;
 		}
-		int n = colours(w);
+		int n = look(w, &sum);
 		if (n > best) best = n;
-		HDC dc = GetDC(w);
-		COLORREF c = GetPixel(dc, 320, 180);
-		ReleaseDC(w, dc);
-		if (c != last) { changes++; last = c; }
-		Sleep(20);
+		if (sum != last) { pictures++; last = sum; }
+		looks++;
+		Sleep(5);
 	}
 	FILETIME a, b, k, u;
 	GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u);
@@ -86,10 +93,10 @@ int main(int argc, char **argv)
 	player_track tr[8];
 	int nt = p_player_get_tracks(p, tr, 8);
 	for (int i = 0; i < nt; i++) printf("track %d: kind %d, %s\n", i, tr[i].kind, tr[i].codec);
-	printf("video %dx%d %.1f fps, interlaced %d; %d colours in the window, centre changed %d times; first video %ld, first audio %ld; %.1f s of CPU in %.0f s\n",
-		vw, vh, fps, il, best, changes, seen[PLAYER_EV_FIRST_VIDEO], seen[PLAYER_EV_FIRST_AUDIO], cpu, secs);
+	printf("video %dx%d %.1f fps, interlaced %d; %d colours in the window, %d different pictures in %d looks; first video %ld, first audio %ld; %.1f s of CPU in %.0f s\n",
+		vw, vh, fps, il, best, pictures, looks, seen[PLAYER_EV_FIRST_VIDEO], seen[PLAYER_EV_FIRST_AUDIO], cpu, secs);
 	p_player_destroy(p);
-	int ok = vw > 0 && best > 8 && seen[PLAYER_EV_FIRST_VIDEO] > 0 && nt >= 2;
+	int ok = vw > 0 && best > 8 && pictures > secs * 15 && seen[PLAYER_EV_FIRST_VIDEO] > 0 && nt >= 2;
 	printf(ok ? "PLAYED\n" : "NOT PLAYED\n");
 	return ok ? 0 : 1;
 }
