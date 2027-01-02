@@ -59,9 +59,36 @@ foreach ($f in Get-ChildItem "$env:SystemRoot\System32\*" -Include 'vcruntime140
 }
 Check 'no Visual C++ runtime on this machine' (!(Test-Path "$env:SystemRoot\System32\vcruntime140.dll"))
 
+"--- pretend receivers"
+# device nodes with the identifiers of a receiver; there is no USB behind them, so the driver cannot start,
+# but Windows must choose our driver for them exactly as for a real receiver
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class FakeUsb {
+    [StructLayout(LayoutKind.Sequential)] struct DevInfo { public int size; public Guid cls; public uint inst; public IntPtr r; }
+    [DllImport("setupapi.dll", SetLastError = true)] static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid c, IntPtr w);
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool SetupDiCreateDeviceInfoW(IntPtr s, string name, ref Guid c, string desc, IntPtr w, uint flags, ref DevInfo d);
+    [DllImport("setupapi.dll", SetLastError = true)] static extern bool SetupDiSetDeviceRegistryPropertyW(IntPtr s, ref DevInfo d, uint prop, byte[] b, int n);
+    [DllImport("setupapi.dll", SetLastError = true)] static extern bool SetupDiCallClassInstaller(uint f, IntPtr s, ref DevInfo d);
+    static void Ok(bool r) { if (!r) throw new System.ComponentModel.Win32Exception(); }
+    public static void Add(string hwid) {
+        var c = new Guid("88bae032-5a81-49f0-bc3d-a4ff138216d6");
+        var s = SetupDiCreateDeviceInfoList(ref c, IntPtr.Zero);
+        var d = new DevInfo(); d.size = Marshal.SizeOf(typeof(DevInfo));
+        Ok(SetupDiCreateDeviceInfoW(s, "RTLTEST", ref c, "pretend receiver", IntPtr.Zero, 1, ref d));
+        var b = Encoding.Unicode.GetBytes(hwid + "\0\0");
+        Ok(SetupDiSetDeviceRegistryPropertyW(s, ref d, 1, b, b.Length));
+        Ok(SetupDiCallClassInstaller(0x19, s, ref d));
+    }
+}
+'@
+$fake = 'USB\VID_0BDA&PID_2838&MI_00', 'USB\VID_0BDA&PID_2838&MI_01', 'USB\VID_0BDA&PID_2832', 'USB\VID_15F4&PID_0131&MI_00'
+$fake | ForEach-Object { [FakeUsb]::Add($_) }
+
 '--- installer'
+$t = Get-Date
 $p = Start-Process $setup.FullName '/S' -PassThru -Wait
-Check "installer exit code $($p.ExitCode)" ($p.ExitCode -eq 0)
+Check "installer exit code $($p.ExitCode) after $([int]((Get-Date) - $t).TotalSeconds) s" ($p.ExitCode -eq 0)
 $dir = Join-Path $env:ProgramW6432 'RTL TV'
 Check "installed in $dir" (Test-Path "$dir\RTLTV.exe")
 Check 'no UsbDk (there is none for ARM64)' (!(Test-Path "$dir\driver\UsbDk*"))
@@ -73,9 +100,12 @@ Check 'the programs and libraries are ARM64' (($natives.Count -ge 9) -and !($nat
 Copy-Item "$dir\driver\setup-driver.log" $Result -ErrorAction SilentlyContinue
 $log = Get-Content "$dir\driver\setup-driver.log" -ErrorAction SilentlyContinue
 $log | ForEach-Object { "      $_" }
-$drv = (pnputil /enum-drivers) -join "`n" -split "`n`n" | Where-Object { $_ -match 'usb_device\.inf' }
+$drv = (pnputil /enum-drivers) -join "`n" -split "`n`n" | Where-Object { $_ -match 'rtl-sdr\.inf' }
 $drv
-Check 'WinUSB for both receivers, TV and infrared part, is in the driver store' (@($drv).Count -ge 4)
+Check 'the WinUSB package is in the driver store' (@($drv).Count -ge 1)
+$dev = @(Get-CimInstance Win32_PnPEntity | Where-Object DeviceID -like 'ROOT\RTLTEST\*')
+$dev | ForEach-Object { "      $($_.HardwareID): $($_.Name), service $($_.Service), code $($_.ConfigManagerErrorCode)" }
+Check 'Windows gives WinUSB to all pretend receivers' (($dev.Count -eq $fake.Count) -and !($dev | Where-Object { $_.Service -ne 'WinUSB' -or $_.Name -notlike 'RTL-SDR*' }))
 
 '--- app'
 TryApp "$dir\RTLTV.exe" 'installed'

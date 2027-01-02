@@ -1,0 +1,161 @@
+; WinUSB for every receiver the app knows (the list in vendor/rtlsdr/librtlsdr.c), Windows on ARM64.
+; libwdi (wdi-simple --external) signs it on the user's computer with a certificate made there. Windows itself has the driver.
+; MI_00 = TV/SDR data, MI_01 = infrared remote, without MI = receivers with the infrared part switched off.
+[Version]
+Signature   = "$Windows NT$"
+Class       = USBDevice
+ClassGuid   = {88bae032-5a81-49f0-bc3d-a4ff138216d6}
+Provider    = %Vendor%
+CatalogFile = rtl-sdr.cat
+DriverVer   = 01/02/2027, 1.0.0.0
+PnpLockdown = 1
+
+[Manufacturer]
+%Vendor% = Receivers,NTarm64
+
+[Receivers.NTarm64]
+%Receiver% = WinUsb_Install, USB\VID_0BDA&PID_2832&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0BDA&PID_2832&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0BDA&PID_2832
+%Receiver% = WinUsb_Install, USB\VID_0BDA&PID_2838&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0BDA&PID_2838&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0BDA&PID_2838
+%Receiver% = WinUsb_Install, USB\VID_0413&PID_6680&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0413&PID_6680&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0413&PID_6680
+%Receiver% = WinUsb_Install, USB\VID_0413&PID_6F0F&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0413&PID_6F0F&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0413&PID_6F0F
+%Receiver% = WinUsb_Install, USB\VID_0458&PID_707F&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0458&PID_707F&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0458&PID_707F
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00A9&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00A9&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00A9
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B3&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00B3&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B3
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B4&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00B4&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B4
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B5&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00B5&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B5
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B7&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00B7&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B7
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B8&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00B8&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B8
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B9&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00B9&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00B9
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00C0&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00C0&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00C0
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00C6&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00C6&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00C6
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00D3&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00D3&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00D3
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00D7&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00D7&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00D7
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00E0&MI_00
+%Infrared% = WinUsb_Install, USB\VID_0CCD&PID_00E0&MI_01
+%Receiver% = WinUsb_Install, USB\VID_0CCD&PID_00E0
+%Receiver% = WinUsb_Install, USB\VID_1554&PID_5020&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1554&PID_5020&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1554&PID_5020
+%Receiver% = WinUsb_Install, USB\VID_15F4&PID_0131&MI_00
+%Infrared% = WinUsb_Install, USB\VID_15F4&PID_0131&MI_01
+%Receiver% = WinUsb_Install, USB\VID_15F4&PID_0131
+%Receiver% = WinUsb_Install, USB\VID_15F4&PID_0133&MI_00
+%Infrared% = WinUsb_Install, USB\VID_15F4&PID_0133&MI_01
+%Receiver% = WinUsb_Install, USB\VID_15F4&PID_0133
+%Receiver% = WinUsb_Install, USB\VID_185B&PID_0620&MI_00
+%Infrared% = WinUsb_Install, USB\VID_185B&PID_0620&MI_01
+%Receiver% = WinUsb_Install, USB\VID_185B&PID_0620
+%Receiver% = WinUsb_Install, USB\VID_185B&PID_0650&MI_00
+%Infrared% = WinUsb_Install, USB\VID_185B&PID_0650&MI_01
+%Receiver% = WinUsb_Install, USB\VID_185B&PID_0650
+%Receiver% = WinUsb_Install, USB\VID_185B&PID_0680&MI_00
+%Infrared% = WinUsb_Install, USB\VID_185B&PID_0680&MI_01
+%Receiver% = WinUsb_Install, USB\VID_185B&PID_0680
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D393&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1B80&PID_D393&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D393
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D394&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1B80&PID_D394&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D394
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D395&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1B80&PID_D395&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D395
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D397&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1B80&PID_D397&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D397
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D398&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1B80&PID_D398&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D398
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D39D&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1B80&PID_D39D&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D39D
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D3A4&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1B80&PID_D3A4&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D3A4
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D3A8&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1B80&PID_D3A8&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D3A8
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D3AF&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1B80&PID_D3AF&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D3AF
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D3B0&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1B80&PID_D3B0&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1B80&PID_D3B0
+%Receiver% = WinUsb_Install, USB\VID_1D19&PID_1101&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1D19&PID_1101&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1D19&PID_1101
+%Receiver% = WinUsb_Install, USB\VID_1D19&PID_1102&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1D19&PID_1102&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1D19&PID_1102
+%Receiver% = WinUsb_Install, USB\VID_1D19&PID_1103&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1D19&PID_1103&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1D19&PID_1103
+%Receiver% = WinUsb_Install, USB\VID_1D19&PID_1104&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1D19&PID_1104&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1D19&PID_1104
+%Receiver% = WinUsb_Install, USB\VID_1F4D&PID_A803&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1F4D&PID_A803&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1F4D&PID_A803
+%Receiver% = WinUsb_Install, USB\VID_1F4D&PID_B803&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1F4D&PID_B803&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1F4D&PID_B803
+%Receiver% = WinUsb_Install, USB\VID_1F4D&PID_C803&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1F4D&PID_C803&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1F4D&PID_C803
+%Receiver% = WinUsb_Install, USB\VID_1F4D&PID_D286&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1F4D&PID_D286&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1F4D&PID_D286
+%Receiver% = WinUsb_Install, USB\VID_1F4D&PID_D803&MI_00
+%Infrared% = WinUsb_Install, USB\VID_1F4D&PID_D803&MI_01
+%Receiver% = WinUsb_Install, USB\VID_1F4D&PID_D803
+
+[WinUsb_Install]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[WinUsb_Install.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[WinUsb_Install.HW]
+AddReg = Interface_AddReg
+
+[Interface_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{3B1C6F2E-7A54-4D0B-9E57-52C1A4D0E8B6}"
+
+[Strings]
+Vendor   = "RTL TV"
+Receiver = "RTL-SDR (RTL2832U)"
+Infrared = "RTL-SDR (RTL2832U) infrared"

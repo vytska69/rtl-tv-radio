@@ -27,7 +27,8 @@
     <None Include="..\build\native-$(NativeArch)\*.dll" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
     <None Include="app.ico" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(WdiSimple)" Condition="Exists('$(WdiSimple)')" CopyToOutputDirectory="PreserveNewest" Link="driver\wdi-simple.exe" />
-    <!-- there is no UsbDk for ARM64 -->
+    <!-- ARM64: one WinUSB inf for all receivers, and no UsbDk, which does not exist for it -->
+    <None Include="..\driver\rtl-sdr.inf" Condition="'$(NativeArch)' == 'arm64'" CopyToOutputDirectory="PreserveNewest" Link="driver\rtl-sdr.inf" />
     <None Include="..\deps\UsbDk_1.0.22_x64.msi" Condition="'$(NativeArch)' == 'x64'" CopyToOutputDirectory="PreserveNewest" Link="driver\UsbDk_1.0.22_x64.msi" />
   </ItemGroup>
 </Project>

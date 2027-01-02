@@ -4,17 +4,20 @@ name: Windows
 on:
   workflow_dispatch:
   push:
-    paths: ['win/**', 'app/Core/**', 'vendor/rtlsdr/**', '.github/workflows/windows.yml']
+    paths: ['win/**', 'app/Core/**', 'vendor/rtlsdr/**', '.github/workflows/windows.yml', '.github/workflows/libwdi.yml']
 
 permissions:
   contents: read
-  actions: read
 
 env:
   LLVM_MINGW: llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64
 
 jobs:
+  driver:
+    uses: ./.github/workflows/libwdi.yml
+
   build:
+    needs: driver
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -35,8 +38,15 @@ jobs:
       run: |
         curl -sSfL https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$LLVM_MINGW.tar.xz | tar xJ -C "$RUNNER_TEMP"
         echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+    - uses: actions/download-artifact@v4
+      with:
+        name: wdi-simple${{ matrix.arch == 'arm64' && '-arm64' || '' }}
+        path: wdi
     - name: Dependencies
-      run: win/scripts/fetch_deps.sh ${{ matrix.arch }}
+      run: |
+        mkdir -p win/deps
+        cp "$(find wdi -name wdi-simple.exe)" win/deps/wdi-simple${{ matrix.arch == 'arm64' && '-arm64' || '' }}.exe
+        win/scripts/fetch_deps.sh ${{ matrix.arch }}
       env:
         GH_TOKEN: ${{ github.token }}
     - name: Engine

@@ -43,6 +43,10 @@ LangString SecApp ${LANG_LITHUANIAN} "RTL TV (būtina)"
 !if ${ARCH} == "arm64"
 LangString SecDrv ${LANG_ENGLISH} "USB driver for RTL-SDR (WinUSB)"
 LangString SecDrv ${LANG_LITHUANIAN} "USB tvarkyklė RTL-SDR imtuvui (WinUSB)"
+LangString DrvWait ${LANG_ENGLISH} "Installing the USB driver, this can take a minute..."
+LangString DrvWait ${LANG_LITHUANIAN} "Diegiama USB tvarkyklė, tai gali užtrukti minutę..."
+LangString DrvFail ${LANG_ENGLISH} "The USB driver was not installed. Press Install driver in RTL TV."
+LangString DrvFail ${LANG_LITHUANIAN} "USB tvarkyklė neįdiegta. Programoje RTL TV spauskite „Įdiegti tvarkyklę“."
 LangString NeedArch ${LANG_ENGLISH} "This version is for Windows on ARM. Please download the x64 version of RTL TV."
 LangString NeedArch ${LANG_LITHUANIAN} "Ši versija skirta ARM kompiuteriams. Atsisiųskite RTL TV x64 versiją."
 !else
@@ -87,19 +91,20 @@ Section "$(SecApp)" SEC_APP
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "NoRepair" 1
 SectionEnd
 
-; installs WinUSB for one interface: 0 = TV/SDR data, 1 = infrared remote (only so Device Manager shows no unknown device)
-!macro WinUsb PID IID
-  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$INSTDIR\driver\wdi-simple.exe" --vid 0x0BDA --pid ${PID} --iid ${IID} --name "RTL-SDR (RTL2832U)" --manufacturer "RTL TV" --type 0 --dest "$TEMP\rtltv-driver" --stealth-cert --timeout 120000 --log 0 >>"$INSTDIR\driver\setup-driver.log" 2>&1"'
-  Pop $0
-!macroend
-
 Section "$(SecDrv)" SEC_DRV
 !if ${ARCH} == "arm64"
-  ; WinUSB for both known receivers (libwdi wdi-simple); works for a receiver plugged in later too. There is no UsbDk for ARM64.
-  !insertmacro WinUsb 0x2838 0
-  !insertmacro WinUsb 0x2838 1
-  !insertmacro WinUsb 0x2832 0
-  !insertmacro WinUsb 0x2832 1
+  ; WinUSB for every known receiver (driver\rtl-sdr.inf, signed and stored by libwdi wdi-simple), connected now or later
+  Delete "$INSTDIR\driver\UsbDk*.msi" ; left by an x64 version installed here before
+  DetailPrint "$(DrvWait)"
+  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$INSTDIR\driver\wdi-simple.exe" --external "$INSTDIR\driver\rtl-sdr.inf" --vid 0x0BDA --pid 0x2838 --iid 0 --name "RTL-SDR (RTL2832U)" --type 0 --dest "$TEMP\rtltv-driver" --stealth-cert --timeout 120000 --log 0 >"$INSTDIR\driver\setup-driver.log" 2>&1"'
+  Pop $0
+  ${If} $0 == "0"
+    ; give it to the receivers that are connected (setup is a 32-bit program, pnputil is in the real System32)
+    nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$WINDIR\Sysnative\pnputil.exe" /add-driver "$TEMP\rtltv-driver\rtl-sdr.inf" /install >>"$INSTDIR\driver\setup-driver.log" 2>&1"'
+    Pop $0
+  ${Else}
+    DetailPrint "$(DrvFail)"
+  ${EndIf}
 !else
   ; 1) WinUSB for a connected RTL-SDR (libwdi wdi-simple, the same driver Zadig installs)
   StrCpy $1 '--name "RTL-SDR (RTL2832U)" --manufacturer "RTL TV" --type 0 --dest "$TEMP\rtltv-driver" --stealth-cert --timeout 120000 --log 0'

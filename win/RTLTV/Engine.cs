@@ -344,6 +344,7 @@ public sealed class Engine : INotifyPropertyChanged
     {
         var wdi = Path.Combine(AppContext.BaseDirectory, "driver", "wdi-simple.exe");
         var msi = Path.Combine(AppContext.BaseDirectory, "driver", "UsbDk_1.0.22_x64.msi");
+        var inf = Path.Combine(AppContext.BaseDirectory, "driver", "rtl-sdr.inf"); // in the ARM64 version
         Say(L10n.T("Installing driver…"));
         Q(() =>
         {
@@ -380,6 +381,17 @@ public sealed class Engine : INotifyPropertyChanged
                         var b = new System.Text.StringBuilder();
                         b.AppendLine("@echo off");
                         b.AppendLine("chcp 65001 >nul");
+                        if (File.Exists(inf))
+                        {
+                            // one inf for every receiver and interface: sign it and put it in the driver store, then let
+                            // Windows give it to what is connected (pnputil fails when nothing is, that is fine)
+                            b.AppendLine($"\"{wdi}\" {common} --iid 0 --external \"{inf}\" >>\"{log}\" 2>&1");
+                            b.AppendLine("set R=%errorlevel%");
+                            b.AppendLine($">>\"{log}\" echo wdi-simple exit code %R%");
+                            b.AppendLine("if not \"%R%\"==\"0\" exit /b %R%");
+                            b.AppendLine($"pnputil /add-driver \"{Path.Combine(dest, "rtl-sdr.inf")}\" /install >>\"{log}\" 2>&1");
+                            b.AppendLine("exit /b 0");
+                        }
                         b.AppendLine($">>\"{log}\" echo.");
                         b.AppendLine($">>\"{log}\" echo === wdi-simple interface 0, %date% %time% ===");
                         b.AppendLine($"\"{wdi}\" {common} --iid 0 >>\"{log}\" 2>&1");
@@ -410,7 +422,7 @@ public sealed class Engine : INotifyPropertyChanged
                     }
                     if (ok) { S.PreferUsbDk = false; SaveSettings(); }
                 }
-                if (!ok && File.Exists(msi))
+                if (!ok && RuntimeInformation.OSArchitecture == Architecture.X64 && File.Exists(msi))
                 {
                     DLog("\n=== WinUSB failed – installing UsbDk ===");
                     var ulog = Path.Combine(DataDir, "usbdk-msi.log");

@@ -2,6 +2,7 @@ name: Build wdi-simple (WinUSB driver installer)
 
 on:
   workflow_dispatch:
+  workflow_call:
 
 env:
   WDK_URL: https://go.microsoft.com/fwlink/p/?LinkID=253170
@@ -46,7 +47,7 @@ jobs:
           libwdi/examples/wdi-simple.exe
           libwdi/COPYING
 
-  # Windows on ARM: the same tool (32-bit, like Zadig, so every Windows can run it) that also carries installer_arm64.exe,
+  # Windows on ARM: the same x64 tool (Windows 11 on ARM runs it) that also carries installer_arm64.exe,
   # the part that talks to the ARM64 driver store. Only Visual Studio can build that one. WinUSB only, as above.
   build-arm64:
     runs-on: windows-2022
@@ -64,9 +65,9 @@ jobs:
       run: |
         cd libwdi
         sed -i -E 's|^#define WDK_DIR .*|#define WDK_DIR "../wdk/Windows Kits/8.0"|; /^#define (LIBUSB0|LIBUSBK)_DIR/d' msvc/config.h
-        msbuild.exe libwdi.sln -m -v:minimal '-t:examples\wdi-simple' -p:Configuration=Release -p:Platform=Win32
+        msbuild.exe libwdi.sln -m -v:minimal '-t:examples\wdi-simple' -p:Configuration=Release -p:Platform=x64
         find . -name '*.exe' -exec ls -la {} +
-        mkdir out && cp Win32/Release/examples/wdi-simple.exe COPYING out/
+        mkdir out && cp x64/Release/examples/wdi-simple.exe COPYING out/
     - uses: actions/upload-artifact@v4
       with:
         name: wdi-simple-arm64
