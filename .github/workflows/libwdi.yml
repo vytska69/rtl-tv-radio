@@ -45,3 +45,29 @@ jobs:
         path: |
           libwdi/examples/wdi-simple.exe
           libwdi/COPYING
+
+  # Windows on ARM: the same tool (32-bit, like Zadig, so every Windows can run it) that also carries installer_arm64.exe,
+  # the part that talks to the ARM64 driver store. Only Visual Studio can build that one. WinUSB only, as above.
+  build-arm64:
+    runs-on: windows-2022
+    steps:
+    - name: Fetch libwdi v1.5.1
+      run: git clone --depth 1 --branch v1.5.1 https://github.com/pbatard/libwdi.git
+    - name: Download WDK redistributable (WinUSB co-installers)
+      shell: cmd
+      run: |
+        curl -L %WDK_URL% -o wdk-redist.msi
+        msiexec /a wdk-redist.msi /qn TARGETDIR=%CD%\libwdi\wdk
+    - uses: microsoft/setup-msbuild@v2
+    - name: Build
+      shell: bash
+      run: |
+        cd libwdi
+        sed -i -E 's|^#define WDK_DIR .*|#define WDK_DIR "../wdk/Windows Kits/8.0"|; /^#define (LIBUSB0|LIBUSBK)_DIR/d' msvc/config.h
+        msbuild.exe libwdi.sln -m -v:minimal '-t:examples\wdi-simple' -p:Configuration=Release -p:Platform=Win32
+        find . -name '*.exe' -exec ls -la {} +
+        mkdir out && cp Win32/Release/examples/wdi-simple.exe COPYING out/
+    - uses: actions/upload-artifact@v4
+      with:
+        name: wdi-simple-arm64
+        path: libwdi/out
