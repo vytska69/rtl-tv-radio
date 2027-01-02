@@ -367,7 +367,7 @@ public sealed class MainWindow : Window
                 break;
             case DeviceState.DriverMissing:
                 Msg(L10n.T("No USB driver for the receiver"),
-                    L10n.T("Windows needs a USB driver to access the RTL-SDR. Install the signed UsbDk driver (one click, administrator permission needed) or install WinUSB with Zadig."),
+                    L10n.T("Windows needs a USB driver to access the RTL-SDR. Press Install driver (administrator permission needed), or install WinUSB with Zadig."),
                     Ui.Btn(L10n.T("Install driver"), engine.InstallDriver), Ui.Btn(L10n.T("Retry"), engine.OpenDevice), Ui.Btn(L10n.T("Copy device report"), OpenReport));
                 break;
             case DeviceState.Busy:

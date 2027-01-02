@@ -1,4 +1,4 @@
-RTL TV for Windows (x64)                                   Lietuviškai – žemiau
+RTL TV for Windows (x64 and ARM64)                         Lietuviškai – žemiau
 =========================
 
 Watch terrestrial digital TV (DVB-T) with an RTL-SDR dongle (RTL2832U with R820T/R828D tuner,
@@ -8,8 +8,8 @@ tuner with seek, TV guide (EPG), recording, audio tracks, DVB subtitles, NVDA/JA
 1. Unzip the folder anywhere and run RTLTV.exe (Windows 10/11, 64-bit).
    SmartScreen may warn because the app is not signed: "More info" -> "Run anyway".
 2. USB driver. Windows has no driver that lets programs use the RTL-SDR directly. Two options:
-   a) In RTL TV press "Install driver": installs UsbDk (signed driver by Red Hat/Daynix,
-      included in the "driver" folder). Windows asks for administrator permission.
+   a) In RTL TV press "Install driver": installs WinUSB for the connected receiver; on x64 the signed
+      UsbDk driver (Red Hat/Daynix) is the fallback. Windows asks for administrator permission.
    b) Or, if you already use SDR# / SDR++ etc., the WinUSB driver installed with Zadig works too.
 3. Unsupported receiver? Use File -> "Copy device report" and send the report.
 
@@ -20,11 +20,11 @@ Ctrl+Alt+Left/Right = seek the next broadcast.
 
 ------------------------------------------------------------------------------------------------
 
-RTL TV Windows sistemai (x64)
+RTL TV Windows sistemai (x64 ir ARM64)
 
 1. Išskleiskite aplanką ir paleiskite RTLTV.exe (Windows 10/11, 64 bitų).
    SmartScreen gali įspėti (programa nepasirašyta): „Daugiau informacijos“ -> „Vis tiek paleisti“.
-2. USB tvarkyklė: programoje spauskite „Įdiegti tvarkyklę“ (įdiegiama pasirašyta UsbDk tvarkyklė,
+2. USB tvarkyklė: programoje spauskite „Įdiegti tvarkyklę“ (prijungtam imtuvui įdiegiama WinUSB tvarkyklė,
    reikės administratoriaus leidimo). Jei jau naudojate SDR# ar SDR++ su Zadig (WinUSB) – tinka ir ji.
 3. Nepalaikomas imtuvas? Failas -> „Kopijuoti įrenginio ataskaitą“ ir atsiųskite ją.
 

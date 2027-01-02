@@ -11,7 +11,10 @@
     <Product>RTL TV</Product>
     <Version>2.1.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <NativeArch>$(RuntimeIdentifier.Substring(4))</NativeArch>
+    <WdiSimple>..\deps\wdi-simple.exe</WdiSimple>
+    <WdiSimple Condition="'$(NativeArch)' == 'arm64'">..\deps\wdi-simple-arm64.exe</WdiSimple>
     <SelfContained>true</SelfContained>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SatelliteResourceLanguages>en;lt</SatelliteResourceLanguages>
@@ -21,9 +24,10 @@
     <PackageReference Include="System.Speech" Version="9.0.0" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\build\native\*.dll" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+    <None Include="..\build\native-$(NativeArch)\*.dll" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
     <None Include="app.ico" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\deps\wdi-simple.exe" Condition="Exists('..\deps\wdi-simple.exe')" CopyToOutputDirectory="PreserveNewest" Link="driver\wdi-simple.exe" />
-    <None Include="..\deps\UsbDk_1.0.22_x64.msi" CopyToOutputDirectory="PreserveNewest" Link="driver\UsbDk_1.0.22_x64.msi" />
+    <None Include="$(WdiSimple)" Condition="Exists('$(WdiSimple)')" CopyToOutputDirectory="PreserveNewest" Link="driver\wdi-simple.exe" />
+    <!-- there is no UsbDk for ARM64 -->
+    <None Include="..\deps\UsbDk_1.0.22_x64.msi" Condition="'$(NativeArch)' == 'x64'" CopyToOutputDirectory="PreserveNewest" Link="driver\UsbDk_1.0.22_x64.msi" />
   </ItemGroup>
 </Project>

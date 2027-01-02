@@ -229,7 +229,7 @@ public static class L10n
         ["Save all"] = "Išsaugoti visus",
         ["Exact frequency"] = "Tikslus dažnis",
         ["No USB driver for the receiver"] = "Imtuvui nėra USB tvarkyklės",
-        ["Windows needs a USB driver to access the RTL-SDR. Install the signed UsbDk driver (one click, administrator permission needed) or install WinUSB with Zadig."] = "Windows reikia USB tvarkyklės, kad galėtų pasiekti RTL-SDR. Įdiekite pasirašytą UsbDk tvarkyklę (vienu paspaudimu, reikės administratoriaus leidimo) arba WinUSB su Zadig.",
+        ["Windows needs a USB driver to access the RTL-SDR. Press Install driver (administrator permission needed), or install WinUSB with Zadig."] = "Windows reikia USB tvarkyklės, kad galėtų pasiekti RTL-SDR. Spauskite „Įdiegti tvarkyklę“ (reikės administratoriaus leidimo) arba įdiekite WinUSB su Zadig.",
         ["Install driver"] = "Įdiegti tvarkyklę",
         ["Installing driver…"] = "Diegiama tvarkyklė…",
         ["Waiting for the receiver to reconnect…"] = "Laukiama, kol imtuvas vėl prisijungs…",

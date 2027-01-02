@@ -1,4 +1,4 @@
-; RTL TV installer (NSIS). Built with: makensis installer.nsi
+; RTL TV installer (NSIS). Built with: makensis [-DARCH=arm64] installer.nsi
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
@@ -7,8 +7,15 @@ Unicode true
 !ifndef VERSION
   !define VERSION "2.1"
 !endif
+!ifndef ARCH
+  !define ARCH "x64"
+!endif
 Name "${APPNAME} ${VERSION}"
-OutFile "..\dist\RTL-TV-Setup-${VERSION}.exe"
+!if ${ARCH} == "arm64"
+  OutFile "..\dist\RTL-TV-Setup-${VERSION}-arm64.exe"
+!else
+  OutFile "..\dist\RTL-TV-Setup-${VERSION}.exe"
+!endif
 InstallDir "$PROGRAMFILES64\${APPNAME}"
 InstallDirRegKey HKLM "Software\${APPNAME}" "InstallDir"
 RequestExecutionLevel admin
@@ -33,8 +40,15 @@ BrandingText "${APPNAME} ${VERSION}"
 
 LangString SecApp ${LANG_ENGLISH} "RTL TV (required)"
 LangString SecApp ${LANG_LITHUANIAN} "RTL TV (būtina)"
+!if ${ARCH} == "arm64"
+LangString SecDrv ${LANG_ENGLISH} "USB driver for RTL-SDR (WinUSB)"
+LangString SecDrv ${LANG_LITHUANIAN} "USB tvarkyklė RTL-SDR imtuvui (WinUSB)"
+LangString NeedArch ${LANG_ENGLISH} "This version is for Windows on ARM. Please download the x64 version of RTL TV."
+LangString NeedArch ${LANG_LITHUANIAN} "Ši versija skirta ARM kompiuteriams. Atsisiųskite RTL TV x64 versiją."
+!else
 LangString SecDrv ${LANG_ENGLISH} "USB driver for RTL-SDR (WinUSB; UsbDk if no dongle is connected)"
 LangString SecDrv ${LANG_LITHUANIAN} "USB tvarkyklė RTL-SDR imtuvui (WinUSB; jei imtuvas neprijungtas – UsbDk)"
+!endif
 LangString SecDesk ${LANG_ENGLISH} "Desktop shortcut"
 LangString SecDesk ${LANG_LITHUANIAN} "Nuoroda darbalaukyje"
 LangString Need64 ${LANG_ENGLISH} "RTL TV needs 64-bit Windows 10 or 11."
@@ -45,6 +59,12 @@ Function .onInit
     MessageBox MB_ICONSTOP "$(Need64)"
     Abort
   ${EndIf}
+!if ${ARCH} == "arm64"
+  ${IfNot} ${IsNativeARM64}
+    MessageBox MB_ICONSTOP "$(NeedArch)" /SD IDOK
+    Abort
+  ${EndIf}
+!endif
   SetRegView 64
   !insertmacro MUI_LANGDLL_DISPLAY
 FunctionEnd
@@ -67,7 +87,20 @@ Section "$(SecApp)" SEC_APP
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "NoRepair" 1
 SectionEnd
 
+; installs WinUSB for one interface: 0 = TV/SDR data, 1 = infrared remote (only so Device Manager shows no unknown device)
+!macro WinUsb PID IID
+  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$INSTDIR\driver\wdi-simple.exe" --vid 0x0BDA --pid ${PID} --iid ${IID} --name "RTL-SDR (RTL2832U)" --manufacturer "RTL TV" --type 0 --dest "$TEMP\rtltv-driver" --stealth-cert --timeout 120000 --log 0 >>"$INSTDIR\driver\setup-driver.log" 2>&1"'
+  Pop $0
+!macroend
+
 Section "$(SecDrv)" SEC_DRV
+!if ${ARCH} == "arm64"
+  ; WinUSB for both known receivers (libwdi wdi-simple); works for a receiver plugged in later too. There is no UsbDk for ARM64.
+  !insertmacro WinUsb 0x2838 0
+  !insertmacro WinUsb 0x2838 1
+  !insertmacro WinUsb 0x2832 0
+  !insertmacro WinUsb 0x2832 1
+!else
   ; 1) WinUSB for a connected RTL-SDR (libwdi wdi-simple, the same driver Zadig installs)
   StrCpy $1 '--name "RTL-SDR (RTL2832U)" --manufacturer "RTL TV" --type 0 --dest "$TEMP\rtltv-driver" --stealth-cert --timeout 120000 --log 0'
   ; interface 0 = TV/SDR data (needed); interface 1 = infrared remote (MI_01, only so Device Manager shows no unknown device)
@@ -90,6 +123,7 @@ Section "$(SecDrv)" SEC_DRV
   StrCmp $0 "" 0 done
   ExecWait '"$SYSDIR\msiexec.exe" /i "$INSTDIR\driver\UsbDk_1.0.22_x64.msi" /passive /norestart'
   done:
+!endif
 SectionEnd
 
 Section "$(SecDesk)" SEC_DESK

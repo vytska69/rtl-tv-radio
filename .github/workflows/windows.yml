@@ -1,0 +1,90 @@
+name: Windows
+
+# Builds RTL TV for Windows x64 and ARM64 and tries the ARM64 build on a real Windows 11 ARM64 machine (no receiver there).
+on:
+  workflow_dispatch:
+  push:
+    paths: ['win/**', 'app/Core/**', 'vendor/rtlsdr/**', '.github/workflows/windows.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  LLVM_MINGW: llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Tools
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq nsis 7zip ffmpeg ${{ matrix.arch == 'x64' && 'gcc-mingw-w64-x86-64-posix' || '' }}
+        command -v 7zz || sudo ln -s "$(command -v 7z)" /usr/local/bin/7zz
+    - name: llvm-mingw
+      if: matrix.arch == 'arm64'
+      run: |
+        curl -sSfL https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$LLVM_MINGW.tar.xz | tar xJ -C "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+    - name: Dependencies
+      run: win/scripts/fetch_deps.sh ${{ matrix.arch }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - name: Engine
+      run: win/scripts/build_core.sh ${{ matrix.arch }}
+    - name: Package
+      run: win/scripts/package.sh ${{ matrix.arch }}
+    - name: Playback test
+      if: matrix.arch == 'arm64'
+      run: |
+        mkdir t
+        aarch64-w64-mingw32-gcc -O2 -Wall -Iapp/Core -o t/playtest.exe win/tests/playtest.c -lgdi32 -luser32
+        cp win/tests/*.ps1 t/
+        # like Lithuanian DVB-T: interlaced H.264 with MPEG audio; and MPEG-2, still used in other countries
+        ffmpeg -v error -f lavfi -i testsrc2=s=1920x1080:r=25 -f lavfi -i sine=440:r=48000 -t 12 -c:v libx264 -preset veryfast \
+          -flags +ildct+ilme -g 25 -pix_fmt yuv420p -b:v 6M -c:a mp2 -b:a 192k -muxrate 8M -f mpegts t/h264.ts
+        ffmpeg -v error -f lavfi -i testsrc2=s=720x576:r=25 -f lavfi -i sine=440:r=48000 -t 12 -c:v mpeg2video -g 12 \
+          -pix_fmt yuv420p -b:v 4M -c:a mp2 -b:a 192k -muxrate 6M -f mpegts t/mpeg2.ts
+    - uses: actions/upload-artifact@v4
+      with:
+        name: RTL-TV-windows-${{ matrix.arch }}
+        path: dist/
+        compression-level: 0
+    - uses: actions/upload-artifact@v4
+      if: matrix.arch == 'arm64'
+      with:
+        name: arm64-test
+        path: t/
+        retention-days: 3
+
+  test-arm64:
+    needs: build
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: RTL-TV-windows-arm64
+        path: dist
+    - uses: actions/download-artifact@v4
+      with:
+        name: arm64-test
+        path: t
+    - name: Install, start, play, uninstall
+      shell: powershell
+      run: t\arm64.ps1 -Dist dist -Tests t
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: arm64-test-result
+        path: result/
+        retention-days: 14

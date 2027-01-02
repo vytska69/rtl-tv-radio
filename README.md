@@ -14,7 +14,7 @@ Downloads are on the **Releases** page.
 
 ## Platforms
 
-| | macOS (Apple Silicon, 14+) | Windows 10/11 x64 | Android 7+ / 8+ | iPhone (iOS 17+) |
+| | macOS (Apple Silicon, 14+) | Windows 10/11 x64, 11 ARM64 | Android 7+ / 8+ | iPhone (iOS 17+) |
 |---|---|---|---|---|
 | **RTL TV** | full app | full app | full app (Android 7+) | remote for the Mac app |
 | **RTL Radio** | full app | – | full app (Android 8+) | remote for the Mac app |
@@ -96,7 +96,7 @@ No TV or SDR drivers are needed on macOS and Android, and no root on Android.
 * **Radio:** the receiver runs in SDR mode and all signal processing is done by the apps' own C core (`radio/Core`),
   shared by macOS and Android.
 * **Windows:** the same TV engine cross-compiled with mingw-w64 and a WPF interface. USB access uses WinUSB, installed with
-  one click (libwdi, the same driver Zadig installs), with the signed UsbDk driver as a fallback.
+  one click (libwdi, the same driver Zadig installs), with the signed UsbDk driver as a fallback on x64.
 * **Android:** the receiver is opened through the Android USB host API (`libusb_wrap_sys_device`); radio audio uses AAudio.
 * **iPhone:** RTL TV on the Mac streams the selected channel as HLS (H.264 + AAC, hardware encoder), RTL Radio streams its
   sound; both accept remote control over HTTP. Turn on "Allow watching / listening on iPhone" in the Mac app's settings.
@@ -108,7 +108,7 @@ long wave below 500 kHz is practically not received. DVB-T 64-QAM 2/3 needs a fa
 ## Installing
 
 * **macOS:** open the `.dmg` and drag the app to Applications.
-* **Windows:** run the installer or the portable `.exe`; the first start offers to install the USB driver.
+* **Windows:** run the installer or the portable `.exe` (on a Windows on ARM computer the files with `arm64` in the name); the first start offers to install the USB driver.
 * **Android:** install the `.apk` (allow installing from this source), plug in the receiver with a USB OTG adapter and allow
   access when asked.
 * **iPhone:** the `.ipa` files are unsigned; install them with AltStore, SideStore or your own developer account.
@@ -123,6 +123,12 @@ macOS apps (Xcode, and `brew install libusb ffmpeg xcodegen`):
 Windows, cross-built on macOS or Linux (`brew install mingw-w64 dotnet sevenzip makensis`):
 
     cd win && ./scripts/fetch_deps.sh && ./scripts/package.sh   # zip, portable exe, installer
+
+Windows on ARM64 needs [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) in `PATH` in place of mingw-w64:
+
+    cd win && ./scripts/fetch_deps.sh arm64 && ./scripts/package.sh arm64
+
+`.github/workflows/windows.yml` builds both on GitHub and tries the ARM64 build on a Windows 11 ARM64 machine.
 
 Android (JDK 17, Android SDK API 36, NDK 28, CMake 3.22.1, Gradle 9), builds RTL TV and RTL Radio:
 
