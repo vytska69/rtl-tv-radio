@@ -82,8 +82,9 @@ public static class FakeUsb {
     }
 }
 '@
-$fake = 'USB\VID_0BDA&PID_2838&MI_00', 'USB\VID_0BDA&PID_2838&MI_01', 'USB\VID_0BDA&PID_2832', 'USB\VID_15F4&PID_0131&MI_00'
-$fake | ForEach-Object { [FakeUsb]::Add($_) }
+$fake = 'USB\VID_0BDA&PID_2838&MI_00', 'USB\VID_0BDA&PID_2838&MI_01', 'USB\VID_0BDA&PID_2832&MI_00', 'USB\VID_15F4&PID_0131&MI_00'
+$whole = 'USB\VID_0BDA&PID_2838' # the receiver as a whole: must stay with Windows, which splits it into the parts above
+$fake + $whole | ForEach-Object { [FakeUsb]::Add($_) }
 
 '--- installer'
 $t = Get-Date
@@ -105,6 +106,8 @@ $drv
 Check 'the WinUSB package is in the driver store' (@($drv).Count -ge 1)
 $dev = @(Get-CimInstance Win32_PnPEntity | Where-Object DeviceID -like 'ROOT\RTLTEST\*')
 $dev | ForEach-Object { "      $($_.HardwareID): $($_.Name), service $($_.Service), code $($_.ConfigManagerErrorCode)" }
+Check 'WinUSB does not take the receiver as a whole' (!($dev | Where-Object { $_.HardwareID -contains $whole -and $_.Service }))
+$dev = @($dev | Where-Object { $_.HardwareID -notcontains $whole })
 Check 'Windows gives WinUSB to all pretend receivers' (($dev.Count -eq $fake.Count) -and !($dev | Where-Object { $_.Service -ne 'WinUSB' -or $_.Name -notlike 'RTL-SDR*' }))
 
 '--- app'
